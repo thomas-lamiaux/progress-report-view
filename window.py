@@ -1,0 +1,698 @@
+"""Table-only GTK windows for local Codex sessions."""
+import threading
+import os
+import sys
+import time
+import uuid
+from dataclasses import dataclass, replace
+from pathlib import Path
+from queue import SimpleQueue
+from subprocess import TimeoutExpired
+
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Gdk', '4.0')
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+
+from checkout import DiffStats, Snapshot, SnapshotError, diff, snapshot
+from progress import GoalSnapshot, Rollout
+from policy import ISSUES, QUESTIONS
+from steering import list_threads, steer, steer_message
+from desktop import show_passively
+
+TABLE_CSS = b"""
+.progress-terminal { background-color: #380c2a; color: #ffffff; }
+.progress-terminal label { font-family: monospace; font-size: 16px; }
+.progress-terminal .table-header { color: #f9e2af; }
+.progress-terminal .header-rule {
+    background: #593b4f; min-height: 4px;
+}
+.progress-terminal .row-rule {
+    background: #593b4f; min-height: 2px;
+}
+.progress-terminal .progress-changed { color: #f38ba8; }
+.progress-banner { background: #380c2a; color: #ffffff; padding: 6px 12px; }
+.progress-banner label { font-family: monospace; }
+.progress-banner .result-title { font-size: 20px; font-weight: bold; color: #f9c74f; }
+.progress-completed { background: #0a6935; color: #ffffff; }
+.progress-attention { background: #8b1e2d; color: #ffffff; }
+.progress-completed label, .progress-attention label {
+    font-family: monospace; font-size: 20px; font-weight: bold;
+}
+"""
+
+
+@dataclass(frozen=True)
+class Session:
+    id: str
+    title: str
+    log: Path
+    active: bool
+    goal_status: str | None
+    loaded: bool = True
+    waiting: bool = False
+    goal: GoalSnapshot | None = None
+    directory: Path | None = None
+    source: str | None = None
+
+    @classmethod
+    def from_thread(cls, thread, sessions_dir):
+        source = thread.get('source')
+        if (not thread.get('path') or thread.get('parentThreadId')
+                or (isinstance(source, dict) and any(key.lower() == 'subagent' for key in source))
+                or (isinstance(source, str) and source.lower().startswith('subagent'))):
+            return None
+        path = Path(thread['path']).resolve()
+        if not path.is_relative_to(sessions_dir):
+            return None
+        folder = Path(thread.get('cwd') or '/').name or '/'
+        name = ' '.join((thread.get('name') or thread.get('preview') or '').split())
+        if not name:
+            name = f"Session {thread['id'][:8]}"
+        if len(name) > 70:
+            name = name[:69].rstrip() + '…'
+        status = thread.get('status', {})
+        waiting = bool({'waitingOnUserInput', 'waitingOnApproval'}.intersection(
+            status.get('activeFlags') or []))
+        return cls(thread['id'], f'{folder} - {name}', path, status.get('type') == 'active',
+                   thread.get('progressGoalStatus'), waiting=waiting,
+                   goal=GoalSnapshot.from_metadata(thread.get('progressGoal')),
+                   directory=Path(thread['cwd']) if thread.get('cwd') else None, source=source)
+
+
+@dataclass
+class CheckoutRun:
+    started: float
+    before: Snapshot | None = None
+    finished: bool = False
+    stats: DiffStats | None = None
+
+
+@dataclass
+class PolicyChange:
+    token: str
+    policies: dict
+    sent_turn: str | None = None
+    retry_at: float = 0
+
+
+class SessionWindow(Gtk.ApplicationWindow):
+    def __init__(self, application, title):
+        super().__init__(application=application, title=title)
+        self.set_default_size(900, 280)
+        self.last_render = None
+        self.task_heading = None
+        self.elapsed_minutes = None
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.rows.add_css_class('progress-terminal')
+        scroll.set_child(self.rows)
+        overlay = Gtk.Overlay(child=scroll)
+        self.banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                              halign=Gtk.Align.FILL, valign=Gtk.Align.START, visible=False)
+        self.banner.add_css_class('progress-banner')
+        self.result_title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.result_title.add_css_class('result-title')
+        self.result_summary = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.banner.append(self.result_title)
+        self.banner.append(self.result_summary)
+        overlay.add_overlay(self.banner)
+        overlay.set_measure_overlay(self.banner, False)
+        self.views = Gtk.Stack()
+        self.views.add_named(overlay, 'table')
+        completed, labels = self.create_result_view('progress-completed', (1, 2, 1))
+        self.completion_title, self.completion_summary, self.completion_details = labels
+        self.views.add_named(completed, 'completed')
+        attention, labels = self.create_result_view('progress-attention', (2, 3, 1))
+        self.attention_title, self.attention_summary, self.attention_count = labels
+        self.views.add_named(attention, 'attention')
+        self.set_child(self.views)
+
+    @staticmethod
+    def create_result_view(css_class, line_limits):
+        scroll = Gtk.ScrolledWindow()
+        scroll.add_css_class(css_class)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
+                          margin_top=12, margin_bottom=12, margin_start=16, margin_end=16,
+                          valign=Gtk.Align.CENTER, vexpand=True)
+        labels = []
+        for max_lines in line_limits:
+            label = Gtk.Label(justify=Gtk.Justification.CENTER)
+            label.set_wrap(True)
+            label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            label.set_width_chars(1)
+            label.set_lines(max_lines)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            details.append(label)
+            labels.append(label)
+        page.append(details)
+        scroll.set_child(page)
+        return scroll, labels
+
+    def show_completed(self, summary, elapsed, stats):
+        name = self.get_title().partition(' - ')[2] or self.get_title()
+        title = f'✔ {name} is done'
+        self.completion_title.set_text(title)
+        self.completion_title.set_tooltip_text(title)
+        self.completion_summary.set_text(' '.join(summary.split()))
+        self.completion_summary.set_tooltip_text(summary or None)
+        self.completion_summary.set_visible(bool(summary))
+        details = f'{elapsed}min execution'
+        if stats is not None:
+            details += f' · {stats.text()}'
+        self.completion_details.set_text(details)
+        tooltip = f'{details}\nCheckout changes observed during the job' if stats is not None else details
+        self.completion_details.set_tooltip_text(tooltip)
+        self.elapsed_minutes = elapsed
+        self.views.set_visible_child_name('completed')
+
+    def show_attention(self, tasks, status):
+        task = tasks[0]
+        icon = '❓' if task.assessment == 'Needs input' else '❌'
+        title = f'{icon} {task.assessment} · {task.id} {task.title}'
+        self.attention_title.set_text(title)
+        self.attention_title.set_tooltip_text(title)
+        self.attention_summary.set_text(task.work)
+        self.attention_summary.set_tooltip_text(task.work)
+        extra = len(tasks) - 1
+        if extra:
+            status += f' · +{extra} other alert' + ('s' if extra != 1 else '')
+        self.attention_count.set_visible(True)
+        self.attention_count.set_text(status)
+        self.attention_count.set_tooltip_text(status)
+        self.views.set_visible_child_name('attention')
+
+    def render(self, history, now, error=None, result=None, stats=None):
+        elapsed = int(history.clock.total(result[0] if result else now) // 60)
+        baseline = history.baseline(result[0] if result else now)
+        attention = history.attention_tasks()
+        signature = (history.tasks, baseline, history.pending.copy(), error, result,
+                     self.get_title(), stats, attention)
+        if self.last_render == signature:
+            if elapsed != self.elapsed_minutes:
+                if result and result[1]:
+                    self.show_completed(result[2], elapsed, stats)
+                elif not attention:
+                    self.update_task_heading(elapsed)
+            return
+        self.last_render = signature
+        if result and result[1]:
+            self.banner.set_visible(False)
+            self.show_completed(result[2], elapsed, stats)
+            return
+        if attention:
+            self.banner.set_visible(False)
+            if any(task.active for task in history.tasks.values()):
+                status = 'Other steps continuing'
+            elif any(task.status == 'In progress' for task in history.tasks.values()):
+                status = 'Pausing'
+            else:
+                status = 'All work paused'
+            self.show_attention(attention, status)
+            return
+        self.views.set_visible_child_name('table')
+        self.banner.set_visible(result is not None)
+        if result:
+            summary = result[2]
+            self.result_title.set_text('Stopped')
+            self.result_summary.set_text(summary)
+            self.result_summary.set_visible(bool(summary))
+            self.result_summary.set_tooltip_text(summary or None)
+            self.rows.set_margin_top(self.banner.measure(Gtk.Orientation.VERTICAL, -1)[1])
+        else:
+            self.rows.set_margin_top(0)
+        table = Gtk.Grid(column_spacing=10, row_spacing=7, margin_top=8, margin_bottom=8,
+                         margin_start=6, margin_end=6)
+        for col, header in enumerate(('Task', '-10min', 'Now', 'Agents', 'Current work')):
+            label = self.cell(table, col, 0, header, wrap_at=18 if col == 4 else 0,
+                              bold=True, header=True)
+            label.add_css_class('table-header')
+            if col == 0:
+                label.set_width_chars(len('Task · 12min'))
+                label.set_ellipsize(Pango.EllipsizeMode.END)
+                self.task_heading = label
+                self.update_task_heading(elapsed)
+        for row, task in enumerate(history.tasks.values(), 1):
+            earlier = baseline.get(task.id)
+            advanced = task.advanced_since(earlier)
+            self.cell(table, 0, row, task.title, wrap_at=21)
+            self.cell(table, 1, row, earlier.progress_text if earlier else '-')
+            icon, description = {
+                'Trouble': ('🟠', 'Having trouble'),
+                'Issue': ('❌', 'Issue'),
+                'Needs input': ('❓', 'Needs input'),
+            }.get(task.assessment, ('', task.status))
+            if task.status == 'Done':
+                icon, description = '✔︎', 'Done'
+            if task.id in history.pending and task.active:
+                icon = icon or '…'
+                description += ' · Check-in pending'
+            if error and task.active:
+                description += f' · Check-in unavailable ({error})'
+            estimate = self.cell(table, 2, row, task.progress_text, bold=advanced,
+                                 changed=advanced, icon=icon)
+            estimate.set_tooltip_text(description)
+            self.cell(table, 3, row, str(task.subagents_on_it))
+            show_evidence = advanced and task.assessment == 'Normal' and task.evidence not in ('', '—')
+            work = task.evidence if show_evidence else task.work
+            label = self.cell(table, 4, row, work, wrap_at=51, bold=show_evidence,
+                              changed=show_evidence)
+            if advanced:
+                label.set_tooltip_text(task.work if show_evidence else task.evidence)
+            label.set_hexpand(True)
+        focus = self.get_focus()
+        if focus and focus.is_ancestor(self.rows):
+            self.set_focus(None)
+        while child := self.rows.get_first_child():
+            self.rows.remove(child)
+        self.rows.append(table)
+
+    def update_task_heading(self, elapsed):
+        self.elapsed_minutes = elapsed
+        text = f'Task · {elapsed}min'
+        self.task_heading.set_markup(f'<b>{text}</b>')
+        self.task_heading.set_tooltip_text(f'{elapsed} minutes of execution')
+
+    @staticmethod
+    def cell(grid, col, row, text, wrap_at=0, bold=False, changed=False, icon='', header=False):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        alignment = 1 if col in (1, 2, 3) else 0
+        label = Gtk.Label(xalign=alignment, yalign=0, selectable=True, vexpand=True,
+                          margin_start=5, margin_end=5)
+        if wrap_at:
+            label.set_wrap(True)
+            label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            label.set_width_chars(1)
+            label.set_max_width_chars(wrap_at)
+        value = GLib.markup_escape_text(text)
+        if bold:
+            value = f'<b>{value}</b>'
+        if icon == '✔︎':
+            value += ' <span foreground="#a6e3a1">✔︎</span>'
+        elif icon:
+            value += ' ' + GLib.markup_escape_text(icon)
+        label.set_markup(value)
+        if changed:
+            label.add_css_class('progress-changed')
+        rule = Gtk.Separator()
+        rule.add_css_class('header-rule' if header else 'row-rule')
+        box.append(label)
+        box.append(rule)
+        grid.attach(box, col, row, 1, 1)
+        return label
+
+
+class ProgressWindow(Gtk.Application):
+    def __init__(self, args):
+        super().__init__(application_id='local.codex.Progress')
+        self.args = args
+        self.provider = getattr(args, 'provider', 'codex')
+        self.runtime = getattr(args, 'terminal_runtime', None)
+        self.viewer_lock = getattr(args, 'viewer_lock', None)
+        if self.runtime:
+            self.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+        self.discovery_error = None
+        self.sessions_dir = args.sessions.resolve()
+        self.session_windows = {}
+        self.sessions = {}
+        self.checkout_runs = {}
+        self.checkout_updates = SimpleQueue()
+        self.monitor_started = time.time()
+        self.rollouts = {}
+        self.dismissed = {}
+        self.retry_after = {}
+        self.errors = {}
+        self.policy_changes = {}
+        self.refresh_in_progress = False
+        self.started = False
+        self.stopping = False
+        self.timers = []
+
+    def do_activate(self):
+        if self.started:
+            for window in self.session_windows.values():
+                window.set_visible(True)
+            return
+        self.started = True
+        css = Gtk.CssProvider()
+        css.load_from_data(TABLE_CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        quit_action = Gio.SimpleAction.new('quit', None)
+        quit_action.connect('activate', lambda *_: self.quit())
+        self.add_action(quit_action)
+        self.set_accels_for_action('app.quit', ['<Control>q'])
+
+        if self.args.demo:
+            from demo import example
+
+            window = SessionWindow(self, 'Demo project - Sample session')
+            now = time.time()
+            window.render(example(now), now)
+            show_passively(window)
+            return
+        self.hold()  # Keep discovering sessions even when all table windows are closed.
+        if self.runtime:
+            self.timers.append(GLib.timeout_add_seconds(1, self.check_terminal_lifetime))
+        if self.args.policies and self.args.policies.defaults is None and not self.args.read_only and not self.runtime:
+            self.edit_policies(first_run=True)
+        else:
+            self.start_monitoring()
+
+    def start_monitoring(self):
+        self.refresh()
+        self.timers.append(GLib.timeout_add_seconds(2, self.refresh))
+        self.timers.append(GLib.timeout_add_seconds(1, self.tick))
+
+    def check_terminal_lifetime(self):
+        import fcntl
+        from terminal import try_lock
+
+        with (self.runtime / 'clients.lock').open('a') as clients:
+            if not try_lock(clients, fcntl.LOCK_EX):
+                return True
+            self.stopping = True
+            if self.viewer_lock is not None:
+                os.close(self.viewer_lock)
+            self.quit()
+            return False
+
+    def edit_policies(self, parent=None, session_id=None, first_run=False):
+        policies = self.args.policies
+        title = 'Choose your pause defaults' if session_id is None else 'Pause settings for this session'
+        dialog = Gtk.Dialog(title=title, transient_for=parent, modal=True, application=self)
+        dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+        if session_id is not None:
+            dialog.add_button('Use defaults', Gtk.ResponseType.REJECT)
+        dialog.add_button('Save', Gtk.ResponseType.ACCEPT)
+        content = dialog.get_content_area()
+        content.set_spacing(8)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        content.set_margin_top(12)
+        content.set_margin_bottom(12)
+        values = policies.effective(session_id)
+        selectors = {}
+        for key, label, choices in (('question', 'When Codex needs your input', QUESTIONS),
+                                    ('issue', 'When Codex confirms an issue', ISSUES)):
+            content.append(Gtk.Label(label=label, xalign=0))
+            selector = Gtk.DropDown.new_from_strings(list(choices.values()))
+            selector.set_selected(list(choices).index(values[key]))
+            content.append(selector)
+            selectors[key] = selector
+        error = Gtk.Label(xalign=0, wrap=True)
+        content.append(error)
+
+        def finish(_, response):
+            if response in (Gtk.ResponseType.ACCEPT, Gtk.ResponseType.REJECT):
+                selection = {key: list(choices)[selectors[key].get_selected()]
+                             for key, choices in (('question', QUESTIONS), ('issue', ISSUES))}
+                try:
+                    policies.save(selection if response == Gtk.ResponseType.ACCEPT else None,
+                                  session_id)
+                except (OSError, ValueError) as exc:
+                    error.set_text(f'Could not save settings. {exc}')
+                    return
+                rollout = self.rollouts.get(session_id)
+                if (rollout and rollout.history.turn_id and not rollout.history.plan_mode
+                        and not self.args.read_only):
+                    self.policy_changes[session_id] = PolicyChange(
+                        uuid.uuid4().hex, policies.effective(session_id))
+            dialog.destroy()
+            if first_run:
+                self.start_monitoring()
+
+        dialog.connect('response', finish)
+        dialog.present()
+
+    def attach_policy_menu(self, window, session_id):
+        gesture = Gtk.GestureClick(button=3)
+        gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        def open_menu(_, _presses, x, y):
+            popover = Gtk.Popover()
+            popover.set_parent(window.views)
+            popover.connect('closed', lambda menu: menu.unparent())
+            values = self.args.policies.effective(session_id)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            pending = session_id in self.policy_changes
+            heading = 'Pause settings · Pending' if pending else 'Pause settings'
+            box.append(Gtk.Label(label=heading))
+            for label in (f'Questions · {QUESTIONS[values["question"]]}',
+                          f'Issues · {ISSUES[values["issue"]]}'):
+                box.append(Gtk.Label(label=label, xalign=0))
+            session_button = Gtk.Button(label='Change for this session')
+            defaults_button = Gtk.Button(label='Change personal defaults')
+            for button, target in ((session_button, session_id), (defaults_button, None)):
+                def edit(_button, target=target):
+                    popover.popdown()
+                    self.edit_policies(window, target)
+
+                button.connect('clicked', edit)
+                box.append(button)
+            popover.set_child(box)
+            point = Gdk.Rectangle()
+            point.x, point.y, point.width, point.height = int(x), int(y), 1, 1
+            popover.set_pointing_to(point)
+            popover.popup()
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+        gesture.connect('pressed', open_menu)
+        window.views.add_controller(gesture)
+
+    def do_shutdown(self):
+        self.stopping = True
+        for source in self.timers:
+            GLib.source_remove(source)
+        self.timers.clear()
+        Gtk.Application.do_shutdown(self)
+
+    def refresh(self):
+        if self.provider == 'claude':
+            from claude_progress import ClaudeRollout, sessions
+
+            current = {}
+            for terminal in sessions(self.runtime):
+                rollout = self.rollouts.get(terminal.id)
+                if not rollout or rollout.session != terminal:
+                    self.rollouts[terminal.id] = ClaudeRollout(terminal)
+                directory = Path(terminal.cwd)
+                current[terminal.id] = Session(terminal.id, f'{directory.name} - Session {terminal.id[:8]}',
+                                               terminal.transcript, False, None, directory=directory)
+            self.remember_sessions(current)
+            return True
+        if self.refresh_in_progress:
+            return True
+        self.refresh_in_progress = True
+
+        def discover():
+            try:
+                threads, error = list_threads(), None
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+                threads, error = None, str(exc)
+            GLib.idle_add(self.update_sessions, threads, error)
+
+        threading.Thread(target=discover).start()
+        return True
+
+    def update_sessions(self, threads, error=None):
+        self.refresh_in_progress = False
+        if self.stopping:
+            return False
+        if threads is None:
+            if error and self.discovery_error is None:
+                print(f'Waiting for local Codex daemon: {error}', file=sys.stderr)
+            self.discovery_error = error
+            return False
+        self.discovery_error = None
+        sessions = {}
+        for thread in threads:
+            session = Session.from_thread(thread, self.sessions_dir)
+            if session is None:
+                continue
+            if session.id in self.rollouts and self.rollouts[session.id].path != session.log:
+                self.rollouts.pop(session.id)
+            if session.id not in self.rollouts:
+                self.rollouts[session.id] = Rollout(session.log, self.args.check_after)
+            sessions[session.id] = session
+            if session.goal is not None or session.goal_status == 'none':
+                self.rollouts[session.id].set_goal(session.goal)
+            history = self.read(session.id)
+            observed = time.time()
+            history.clock.wait('daemon', session.waiting, observed)
+            if history.job_is_goal and session.goal_status not in {None, 'none'}:
+                history.clock.wait('goal', session.goal_status != 'active', observed)
+        self.remember_sessions(sessions)
+        return False
+
+    def remember_sessions(self, sessions):
+        for session_id in self.sessions.keys() - sessions.keys():
+            sessions[session_id] = replace(self.sessions[session_id], active=False, goal_status=None,
+                                           loaded=False)
+        self.sessions = sessions
+        self.tick()
+
+    def dismiss(self, _window, session_id):
+        self.dismissed[session_id] = self.rollouts[session_id].history.job_started
+        self.session_windows.pop(session_id, None)
+        self.checkout_runs.pop(session_id, None)
+        return False
+
+    def read(self, session_id):
+        try:
+            return self.rollouts[session_id].read()
+        except OSError:
+            return self.rollouts[session_id].history
+
+    def tick(self):
+        while not self.checkout_updates.empty():
+            self.checkout_captured(*self.checkout_updates.get_nowait())
+        now = time.time()
+        for session_id, session in list(self.sessions.items()):
+            history = self.read(session_id)
+            terminal_thread = (not self.runtime or self.provider == 'claude'
+                               or history.originator == 'codex-tui'
+                               or (history.originator is None and session.source == 'cli'))
+            if history.job_is_goal and session.goal_status not in {None, 'active'}:
+                history.goal_status = session.goal_status
+            active_goal = session.loaded and (session.goal_status or history.goal_status) == 'active'
+            result = history.result(session.goal_status)
+            attention_needed = session.loaded and bool(history.attention_tasks())
+            window = self.session_windows.get(session_id)
+            result = result if result and (window or result[0] >= self.monitor_started) else None
+            active = session.loaded and (session.active or history.turn_id or active_goal)
+            visible = terminal_thread and history.tracked and (
+                active or attention_needed or result and (session.loaded or not self.runtime))
+            stats = self.checkout_stats(session, history, result) if (
+                terminal_thread and session.loaded and not history.plan_mode) else None
+            if not visible or self.dismissed.get(session_id) == history.job_started:
+                window = self.session_windows.pop(session_id, None)
+                if window:
+                    window.destroy()
+                if not session.loaded:
+                    self.sessions.pop(session_id)
+                    self.rollouts.pop(session_id)
+                    self.dismissed.pop(session_id, None)
+                    self.checkout_runs.pop(session_id, None)
+                    self.policy_changes.pop(session_id, None)
+                continue
+            window = self.session_windows.get(session_id)
+            if window is None:
+                window = SessionWindow(self, session.title)
+                window.connect('close-request', self.dismiss, session_id)
+                if self.provider == 'codex':
+                    self.attach_policy_menu(window, session_id)
+                self.session_windows[session_id] = window
+            else:
+                window.set_title(session.title)
+            new_window = not window.get_visible()
+            self.render(session_id, history, now, result, stats)
+            if new_window:
+                show_passively(window)
+        return True
+
+    def checkout_stats(self, session, history, result):
+        run = self.checkout_runs.get(session.id)
+        if run and run.started != history.job_started:
+            self.checkout_runs.pop(session.id)
+            run = None
+        if not run and session.directory and history.turn_id and history.job_started >= self.monitor_started:
+            run = CheckoutRun(history.job_started)
+            self.checkout_runs[session.id] = run
+            self.capture_checkout(session, run)
+        if run and result and result[1] and not run.finished:
+            run.finished = True
+            if run.before is not None and session.directory is not None:
+                self.capture_checkout(session, run, final=True)
+        return run.stats if run else None
+
+    def capture_checkout(self, session, run, final=False):
+        def capture():
+            try:
+                current = snapshot(session.directory)
+                data = diff(run.before, current) if final else current
+            except (OSError, SnapshotError, TimeoutExpired, ValueError):
+                data = None
+            self.checkout_updates.put((session.id, run, final, data))
+        threading.Thread(target=capture, daemon=True).start()
+
+    def checkout_captured(self, session_id, run, final, data):
+        if not self.stopping and self.checkout_runs.get(session_id) is run:
+            if final:
+                run.stats = data
+                run.before = None
+            elif not run.finished:
+                run.before = data
+
+    def render(self, session_id, history, now, result, stats):
+        if self.provider == 'codex' and not self.args.read_only:
+            if not self.deliver_policy(session_id, history, now) and not result:
+                self.check_due(session_id, history, now)
+        error = None if result else self.errors.get((session_id, history.turn_id))
+        self.session_windows[session_id].render(history, now, error, result, stats)
+
+    def deliver_policy(self, session_id, history, now):
+        change = self.policy_changes.get(session_id)
+        if change is None:
+            return False
+        if history.policy_ack == change.token or history.turn_id is None:
+            self.policy_changes.pop(session_id, None)
+            return False
+        if change.sent_turn == history.turn_id or now < change.retry_at:
+            return False
+        if self.sessions[session_id].waiting:
+            return True
+        turn = history.turn_id
+        change.sent_turn = turn
+        message = (
+            f'[Codex Progress policy change {change.token}] The user set question policy '
+            f'{change.policies["question"]} and issue policy {change.policies["issue"]} for '
+            'this session. Read the saved policy and apply the latest choice at the next safe '
+            'point under the reporting rules. '
+            'This message is a settings change only. Keep required answers and resume decisions '
+            'pending. After applying, append a blank line and '
+            f'Policy applied: {change.token} after your complete Task progress checklist.'
+        )
+
+        def send():
+            try:
+                steer_message(session_id, turn, message)
+            except (OSError, ValueError, RuntimeError):
+                GLib.idle_add(self.retry_policy, session_id, change)
+
+        threading.Thread(target=send, daemon=True).start()
+        return True
+
+    def retry_policy(self, session_id, change):
+        if self.policy_changes.get(session_id) is change:
+            change.sent_turn = None
+            change.retry_at = time.time() + 5
+        return False
+
+    def check_due(self, session_id, history, now):
+        keys = history.due(now)
+        key = (session_id, history.turn_id)
+        if not keys or now < self.retry_after.get(key, 0):
+            return
+        check = uuid.uuid4().hex
+        previously_stalled = [task for task in keys if history.stall_checks.get(task)]
+        history.mark_requested(keys, check)
+        self.errors.pop(key, None)
+
+        def ask():
+            try:
+                steer(*key, check, keys, previously_stalled)
+            except (OSError, ValueError, RuntimeError) as exc:
+                GLib.idle_add(self.check_failed, key, history, check, str(exc))
+
+        threading.Thread(target=ask).start()
+
+    def check_failed(self, key, history, check, error):
+        if check in history.pending.values():
+            history.pending = {task: token for task, token in history.pending.items() if token != check}
+            self.retry_after[key] = time.time() + self.args.check_after
+            self.errors[key] = error
+        return False

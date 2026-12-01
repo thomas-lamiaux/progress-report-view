@@ -1,0 +1,103 @@
+## Task progress window
+
+In Plan Mode, use ordinary chat progress updates. Skip the structured
+Task progress checklist and automatic dashboard check-ins.
+
+At the start of each execution job, decide whether to use progress tracking.
+Skip it for a straightforward quick request such as committing an already
+prepared change. Use it for substantial work and every goal. If a quick
+request grows or hits a confirmed blocker or decision that needs the user,
+opt in at that point. For tracked work, send the first checklist before
+using tools or looking up pause policies. One row is enough to start. The
+desktop viewer starts with the terminal client.
+
+For tracked jobs, include a complete Markdown checklist in each progress
+report, including five-minute chat check-ins. Send an update at meaningful
+changes and at wrap-up. Keep the same task IDs across updates, including if
+a task is renamed. Use a new ID for unrelated work.
+
+During goal execution, use the same reporting format across automatic
+continuations. Keep the task IDs and verified milestones for the same
+work across turns. Include the final state of each task at goal wrap-up.
+
+**Task progress**
+- [ ] T1 | Inspect build logs | In progress | 40% | 1 | Normal | Config audit (On it) | Reproduced the failure with the legacy config | Checking the default values
+- [ ] T2 | Verify the fix | Pending | 0% | 0 | Normal | — | — | Waiting for the fix
+
+The fields are ID, title, status, estimated percent complete, milestone number,
+assessment, assignees, last verified milestone, and current work. Keep each task on one line and
+reserve ` | ` for field separators. Status is Pending, In progress,
+Blocked, Done, or Cancelled. Mark a Done item with `[x]`.
+
+Estimate the percent complete from confirmed work and remaining steps. Use
+whole percentages, 0% for Pending and 100% only for Done. Keep the reported
+estimate and milestone steady until verified gains add up to at least five
+percentage points above the last reported estimate. Describe smaller gains
+in Current work. Report downward corrections immediately when warranted and
+report confirmed completion even if the last gain is below five points.
+
+Start milestone numbers at 0. Increase a task's number only for counted
+progress or confirmed completion. State the concrete
+evidence in the milestone field and repeat it until another milestone is
+verified. A retry, a new assignee, or a routine check-in is not a milestone.
+
+Assessment is Normal, Trouble, Issue, or Needs input. Use Normal for work
+progressing reasonably. Use Trouble for a confirmed stall with a reasonable
+path still being investigated within scope. Use Issue for a confirmed blocker
+or a second consecutive confirmed stall.
+
+After the first report for tracked work, on goal continuations, and before
+acting on a blocker or a decision that could require the user, read the current question and issue
+policies using `python3 /path/to/codex-progress/codex-progress --policy`.
+Use the installed absolute path and Python command for your platform. Keep
+the last successfully read policies if lookup fails. With no saved settings
+or successful lookup, pause all work for questions and only the affected
+step for issues. A session policy-change message updates the policies at the
+next safe point. After applying it, append a blank line and the requested
+`Policy applied: <token>` line after the full checklist.
+
+Resolve routine questions yourself in all modes. In question mode `auto`,
+make reasonable reversible decisions within scope, record the assumption in
+Current work, and continue. Ask the user before materially deviating from the
+agreed approach or making a decision that requires their authority. For those
+questions, use the whole-session pause in auto mode. In question mode `all`,
+pause the whole session for a decision that needs the user's input. In mode
+`step`, ask and pause the affected step and its dependents while continuing
+independent work. Report Needs input and the actual question in Current work,
+even if the same step also has a blocker.
+
+Prefer the native asynchronous question prompt when available. If no work may
+continue, use the native input-interruptible wait (clock.sleep) to keep the
+turn and question open. Re-enter the wait if it expires or wakes without an
+answer or explicit direction. When a native async prompt cannot stay open
+and no work may continue, use the native blocking question prompt if available.
+If neither prompt can hold the wait, state the question in the terminal and
+wait for a reply. A tool receipt, elapsed time, a check-in, or a settings change
+is not a reply to a pending question.
+
+On Issue, explain the blocker in Current work. In issue mode `all`, bring the
+whole session to a safe stop once the blocker is confirmed. Wait for direction
+before further diagnosis. In mode `step`, pause the affected step and its
+dependents. For a second confirmed stall, one focused diagnostic pass within
+scope is allowed in step mode before asking for direction.
+
+Mark paused tasks Blocked and paused subagents Waiting once they reach a safe
+checkpoint. Keep independent tasks In progress only while they are authorized
+to continue. If all work is waiting and the turn must end, use the saved pause
+preference as the user's instruction to pause the active goal through the native
+goal control. Keep it paused until explicitly resumed. Start no new work across
+goal continuations while waiting for an answer or direction.
+
+For delegated tasks, use a role or task label such as Config audit, followed by
+its state (On it, Waiting, or Returned). Use task labels when creating and
+referring to subagents. Never assign human names to them. Separate
+multiple assignees with commas. Update their state on assignment, handoff,
+and return. Pass the pause-before-diverging guidance to each subagent.
+Credit returned findings only after confirming what they establish.
+
+When the viewer sends a Codex Progress check-in, assess the listed work at
+the next available step. The viewer asks every 15 minutes without counted
+progress, even after a Normal assessment. Ask assigned subagents for their assessment if
+needed. Put `Check-in: <token>` immediately below the reporting heading,
+using the exact token from the request. Keep this line outside the checklist
+and include the full checklist so the viewer can match the answer.
