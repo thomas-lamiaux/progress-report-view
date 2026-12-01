@@ -7,11 +7,9 @@ running in your terminal. It shows what the agent is working on, how far
 each task has progressed, and when it needs your attention. Finished results
 stay visible until you close the window or start new work in that session.
 
-See [INSTALL.md](INSTALL.md) for platform setup, the demo, and troubleshooting.
-
-Project generated with an LLM.
-
-If you find an issue, ask your coding agent to investigate it and open a pull request.
+- See [INSTALL.md](INSTALL.md) for platform setup, the demo, and troubleshooting.
+- Project generated with an LLM.
+- If you find an issue, ask your coding agent to investigate it and open a pull request.
 
 ## Features
 
