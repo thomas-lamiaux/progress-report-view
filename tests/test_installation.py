@@ -39,9 +39,9 @@ while data := os.read(0, 65536):
 
 
 class InstallationTest(unittest.TestCase):
-    def test_readme_contains_the_complete_reporting_block(self):
-        readme = (PROJECT / 'README.md').read_text(encoding='utf-8')
-        copied = readme.split('<!-- reporting-block:start -->\n````markdown\n', 1)[1].split(
+    def test_install_guide_contains_the_complete_reporting_block(self):
+        install = (PROJECT / 'INSTALL.md').read_text(encoding='utf-8')
+        copied = install.split('<!-- reporting-block:start -->\n````markdown\n', 1)[1].split(
             '````\n<!-- reporting-block:end -->', 1)[0]
         self.assertEqual(copied, (PROJECT / 'REPORTING.md').read_text(encoding='utf-8'))
 

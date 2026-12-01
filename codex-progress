@@ -32,13 +32,13 @@ def doctor(sessions):
         gtk = load_dependencies(live=True)
         print(f'GTK: {gtk.get_major_version()}.{gtk.get_minor_version()}')
     except (ImportError, ValueError) as exc:
-        print(f'Error: missing Python or GTK dependency ({exc}). See platform setup in README.md.',
+        print(f'Error: missing Python or GTK dependency ({exc}). See platform setup in INSTALL.md.',
               file=sys.stderr)
         return 1
 
     codex = shutil.which('codex.exe' if sys.platform == 'win32' else 'codex')
     if not codex:
-        print('Error: Codex CLI is missing from PATH. See README.md.', file=sys.stderr)
+        print('Error: Codex CLI is missing from PATH. See INSTALL.md.', file=sys.stderr)
         return 1
     print(f'Codex CLI: {codex}')
     from steering import AppServer
@@ -96,7 +96,7 @@ def main():
         load_dependencies(live=not args.demo and args.provider == 'codex')
         from window import ProgressWindow
     except (ImportError, ValueError) as exc:
-        parser.exit(1, f'Error: {exc}. See the platform setup in README.md.\n')
+        parser.exit(1, f'Error: {exc}. See the platform setup in INSTALL.md.\n')
     app = ProgressWindow(args)
     if args.demo:
         app.set_application_id('local.codex.Progress.Demo')
