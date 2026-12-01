@@ -15,11 +15,11 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from checkout import DiffStats, Snapshot, SnapshotError, diff, snapshot
-from progress import GoalSnapshot, Rollout
-from policy import ISSUES, QUESTIONS
-from steering import list_threads, steer, steer_message
-from desktop import show_passively
+from .checkout import DiffStats, Snapshot, SnapshotError, diff, snapshot
+from .progress import GoalSnapshot, Rollout
+from .policy import ISSUES, QUESTIONS
+from .steering import list_threads, steer, steer_message
+from .desktop import show_passively
 
 TABLE_CSS = b"""
 .progress-terminal { background-color: #380c2a; color: #ffffff; }
@@ -348,7 +348,7 @@ class ProgressWindow(Gtk.Application):
         self.set_accels_for_action('app.quit', ['<Control>q'])
 
         if self.args.demo:
-            from demo import example
+            from .demo import example
 
             window = SessionWindow(self, 'Demo project - Sample session')
             now = time.time()
@@ -370,7 +370,7 @@ class ProgressWindow(Gtk.Application):
 
     def check_terminal_lifetime(self):
         import fcntl
-        from terminal import try_lock
+        from .terminal import try_lock
 
         with (self.runtime / 'clients.lock').open('a') as clients:
             if not try_lock(clients, fcntl.LOCK_EX):
@@ -472,7 +472,7 @@ class ProgressWindow(Gtk.Application):
 
     def refresh(self):
         if self.provider == 'claude':
-            from claude_progress import ClaudeRollout, sessions
+            from .claude_progress import ClaudeRollout, sessions
 
             current = {}
             for terminal in sessions(self.runtime):

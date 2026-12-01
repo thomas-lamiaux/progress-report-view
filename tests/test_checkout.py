@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from checkout import DiffStats, SnapshotError, diff, snapshot
+from progress_viewer.checkout import DiffStats, SnapshotError, diff, snapshot
 
 
 @unittest.skipUnless(shutil.which('git'), 'Git is optional')

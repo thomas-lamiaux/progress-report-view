@@ -124,7 +124,7 @@ class ProxyAppServer(RPCClient):
         self.command = command
 
     def __enter__(self):
-        from proxy import ProxyTransport
+        from .proxy import ProxyTransport
 
         self.transport = ProxyTransport(self.command)
         try:

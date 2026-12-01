@@ -3,7 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from steering import ProxyAppServer
+from progress_viewer.steering import ProxyAppServer
 
 PROJECT = Path(__file__).resolve().parent.parent
 
@@ -43,7 +43,7 @@ class InstallationTest(unittest.TestCase):
         install = (PROJECT / 'INSTALL.md').read_text(encoding='utf-8')
         copied = install.split('<!-- reporting-block:start -->\n````markdown\n', 1)[1].split(
             '````\n<!-- reporting-block:end -->', 1)[0]
-        self.assertEqual(copied, (PROJECT / 'REPORTING.md').read_text(encoding='utf-8'))
+        self.assertEqual(copied, (PROJECT / 'docs' / 'REPORTING.md').read_text(encoding='utf-8'))
 
 
 @unittest.skipUnless(importlib.util.find_spec('wsproto'), 'optional Windows transport dependency')

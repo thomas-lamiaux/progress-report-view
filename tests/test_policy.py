@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from policy import LEGACY, Policies
+from progress_viewer.policy import LEGACY, Policies
 
 
 class PolicyTest(unittest.TestCase):

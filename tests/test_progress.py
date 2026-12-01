@@ -4,8 +4,8 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from progress import GoalSnapshot, History, Rollout, parse_report
-from demo import example
+from progress_viewer.progress import GoalSnapshot, History, Rollout, parse_report
+from progress_viewer.demo import example
 
 
 def report(milestone=0, assessment='Normal', title='Test', notes='Working', check=None,

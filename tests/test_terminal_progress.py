@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from claude_progress import ClaudeRollout, ClaudeSession
-from terminal import interactive, options_for_claude
+from progress_viewer.claude_progress import ClaudeRollout, ClaudeSession
+from progress_viewer.terminal import interactive, options_for_claude
 from test_progress import report
 
 

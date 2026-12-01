@@ -44,7 +44,7 @@ shares one viewer per profile across its terminal clients. The viewer exits
 after the last client closes. Remove the source line to uninstall this
 integration. Use the system Python for the GTK bindings.
 
-Claude Code loads the instructions in `CLAUDE-REPORTING.md` through hooks
+Claude Code loads the instructions in [Claude reporting instructions](docs/CLAUDE-REPORTING.md) through hooks
 for the wrapped terminal session. It supports checklist updates and status
 banners. Answer questions in the Claude terminal. Automatic check-ins, live
 policy changes, and Claude goal-continuation tracking are unavailable in
@@ -211,6 +211,22 @@ and include the full checklist so the viewer can match the answer.
 <!-- reporting-block:end -->
 
 </details>
+
+## Choose how work pauses
+
+Right-click a Codex progress window to set your personal defaults for
+questions and issues or change the policy for that session. The manual Codex
+viewer also offers a setup dialog on its first launch. **Use defaults** removes the session override. An active
+session applies a change at a safe point, and the menu shows **Pending** until
+Codex confirms it. A saved change also applies when the session next looks up
+its policies. The viewer stores these settings in `progress-settings.json`
+in your Codex home folder.
+
+A question that needs your input appears in the terminal. In the Codex TUI,
+open the queued question with **Shift+Left**. Codex can use a blocking prompt
+if the queued prompt can't stay open while work is paused. A question Codex
+resolves on its own does not display a red banner. While a red banner is
+showing, it tells you whether other steps are continuing.
 
 ## Troubleshooting
 

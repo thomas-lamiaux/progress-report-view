@@ -1,5 +1,5 @@
 """A fixed sample comparison for the demo window."""
-from progress import History
+from .progress import History
 
 
 def example(now):
