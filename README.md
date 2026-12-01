@@ -13,11 +13,15 @@ stay visible until you close the window or start new work in that session.
 
 ## Features
 
-- Live task tracking for terminal Codex and Claude Code sessions.
-- Progress over time, execution time, and active subagent counts.
-- Alerts for stalls, blockers, and questions that need your attention.
-- Codex check-ins and configurable pause policies for questions and blockers.
-- Completion summaries with Git change statistics when available.
+- **Catch up at a glance.** Come back to a running Codex or Claude Code session and see what finished while you were away, which tasks are still moving, and where subagents are helping. In the example above, the config fix is complete while two subagents are investigating a flaky test.
+
+- **See what changed while you worked.** Each task pairs its latest update with its progress estimate from ten minutes ago. You can see a fix move from 35% to verified, or read what the agent is investigating when the estimate holds steady.
+
+- **Know when to return to the terminal.** If the agent hits a blocker or needs a decision, the viewer brings the affected task to the foreground of the progress window. You can see what needs your attention before switching back to answer.
+
+- **Choose when Codex pauses.** Let independent tasks continue while one step waits for your input, or have the whole session pause. If a task goes 15 minutes without verified progress, the viewer asks Codex for an update. A read-only mode is available if you prefer to just watch.
+
+- **Review the result when you’re ready.** A finished session leaves a summary with execution time and, when available, Git change statistics. It stays on screen until you close it or start another job in that session.
 
 ## Development
 
