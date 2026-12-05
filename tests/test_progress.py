@@ -37,10 +37,18 @@ class HistoryTest(unittest.TestCase):
     def test_cutoff_and_renamed_task(self):
         self.history.record(message(150, report(percent=40)))
         self.history.record(message(200, report(1, title='Renamed', percent=45)))
-        self.assertEqual(self.history.baseline(799)['T1'].title, 'Test')
-        self.assertEqual(self.history.baseline(799)['T1'].milestone, 0)
-        self.assertEqual(self.history.baseline(800)['T1'].milestone, 1)
-        self.assertEqual(self.history.baseline(709), {})
+        self.assertEqual(self.history.baseline(1099)['T1'].title, 'Test')
+        self.assertEqual(self.history.baseline(1099)['T1'].milestone, 0)
+        self.assertEqual(self.history.baseline(1100)['T1'].milestone, 1)
+        self.assertEqual(self.history.baseline(1009), {})
+
+    def test_current_heading_ages_and_resets_on_identical_report(self):
+        self.assertEqual(self.history.current_heading(289.9), 'Now')
+        self.assertEqual(self.history.current_heading(290), '-3min')
+        self.assertEqual(self.history.current_heading(350), '-4min')
+        self.history.record(message(350, report()))
+        self.assertEqual(len(self.history.snapshots), 1)
+        self.assertEqual(self.history.current_heading(350), 'Now')
 
     def test_routine_status_update_does_not_delay_check(self):
         self.history.record(message(500, report(notes='Still trying')))
@@ -82,7 +90,7 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(self.history.tasks['T1'].progress_text, '40%')
         self.assertEqual(self.history.due(1010), ['T1'])
         self.history.record(message(1011, report(1, percent=45)))
-        self.assertTrue(self.history.tasks['T1'].advanced_since(self.history.baseline(1011)['T1']))
+        self.assertTrue(self.history.tasks['T1'].advanced_since(self.history.baseline(1100)['T1']))
         self.assertEqual(self.history.due(1910), [])
         self.history.record(message(1900, report(1, percent=43)))
         self.assertEqual(self.history.tasks['T1'].progress_text, '43%')
@@ -91,7 +99,7 @@ class HistoryTest(unittest.TestCase):
     def test_confirmed_completion_under_five_points(self):
         self.history.record(message(200, report(percent=98)))
         self.history.record(message(300, report(1, percent=100, status='Done')))
-        self.assertTrue(self.history.tasks['T1'].advanced_since(self.history.baseline(810)['T1']))
+        self.assertTrue(self.history.tasks['T1'].advanced_since(self.history.baseline(1110)['T1']))
 
     def test_second_confirmed_stall_escalates_and_question_takes_priority(self):
         def reply(sent, token, assessment):
@@ -291,7 +299,7 @@ class HistoryTest(unittest.TestCase):
         self.history.record(message(200, estimated))
         task = self.history.tasks['T1']
         self.assertEqual(task.progress_text, '45%')
-        self.assertFalse(task.advanced_since(self.history.baseline(750)['T1']))
+        self.assertFalse(task.advanced_since(self.history.baseline(1070)['T1']))
         self.assertIsNone(parse_report(estimated.replace('45%', '101%')))
 
     def test_demo_has_visible_delta_and_active_agent_count(self):

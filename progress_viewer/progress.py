@@ -373,7 +373,11 @@ class History:
 
     def baseline(self, now):
         return next((tasks for timestamp, tasks in reversed(self.snapshots)
-                     if timestamp <= now - 600), {})
+                     if timestamp <= now - 15 * 60), {})
+
+    def current_heading(self, now):
+        minutes = int((now - self.last_report) // 60) if self.last_report is not None else 0
+        return f'-{minutes}min' if minutes >= 3 else 'Now'
 
     def due(self, now):
         if self.plan_mode or not self.turn_id or self.last_report is None:

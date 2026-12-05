@@ -161,6 +161,25 @@ def AppServer(name='codex-progress'):
     return backend(name)
 
 
+def weekly_remaining(response):
+    limits = response.get('rateLimits')
+    if not isinstance(limits, dict):
+        return None
+    for name in ('primary', 'secondary'):
+        window = limits.get(name)
+        if isinstance(window, dict) and window.get('windowDurationMins') == 7 * 24 * 60:
+            used = window.get('usedPercent')
+            if type(used) is int:
+                return max(0, min(100, 100 - used))
+    return None
+
+
+def read_weekly_remaining():
+    with AppServer() as client:
+        response = client.request('account/rateLimits/read', {})
+    return weekly_remaining(response)
+
+
 def steer_message(thread_id, turn_id, message):
     with AppServer() as client:
         client.request('turn/steer', {'threadId': thread_id, 'expectedTurnId': turn_id,

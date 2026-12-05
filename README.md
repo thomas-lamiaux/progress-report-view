@@ -1,6 +1,6 @@
 # Codex Progress
 
-![Codex Progress demo showing five tasks, progress ten minutes ago and now, active agents, and current work](docs/progress-demo.png)
+![Codex Progress demo showing five tasks, weekly Codex usage remaining and progress fifteen minutes ago and at the latest update, active agents, and current work](docs/progress-demo.png)
 
 Codex Progress is a desktop companion for Codex and Claude Code sessions
 running in your terminal. It shows what the agent is working on, how far
@@ -15,7 +15,9 @@ stay visible until you close the window or start new work in that session.
 
 - **Catch up at a glance.** Come back to a running Codex or Claude Code session and see what finished while you were away, which tasks are still moving, and where subagents are helping. In the example above, the config fix is complete while two subagents are investigating a flaky test.
 
-- **See what changed while you worked.** Each task pairs its latest update with its progress estimate from ten minutes ago. You can see a fix move from 35% to verified, or read what the agent is investigating when the estimate holds steady.
+- **See what changed while you worked.** Each task pairs its latest update with its progress estimate from fifteen minutes ago. You can see a fix move from 35% to verified, or read what the agent is investigating when the estimate holds steady.
+
+- **See how much Codex usage is left.** The task header shows your remaining weekly usage and refreshes it every five minutes. The latest progress column shows how old the last update is once it reaches three minutes.
 
 - **Know when to return to the terminal.** If the agent hits a blocker or needs a decision, the viewer brings the affected task to the foreground of the progress window. You can see what needs your attention before switching back to answer.
 

@@ -18,7 +18,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 from .checkout import DiffStats, Snapshot, SnapshotError, diff, snapshot
 from .progress import GoalSnapshot, Rollout
 from .policy import ISSUES, QUESTIONS
-from .steering import list_threads, steer, steer_message
+from .steering import list_threads, read_weekly_remaining, steer, steer_message
 from .desktop import show_passively
 
 TABLE_CSS = b"""
@@ -103,13 +103,15 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.set_default_size(900, 280)
         self.last_render = None
         self.task_heading = None
+        self.current_heading = None
+        self.rendered_headings = None
         self.elapsed_minutes = None
-        scroll = Gtk.ScrolledWindow(vexpand=True)
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.table_scroll = Gtk.ScrolledWindow(vexpand=True)
+        self.table_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.rows.add_css_class('progress-terminal')
-        scroll.set_child(self.rows)
-        overlay = Gtk.Overlay(child=scroll)
+        self.table_scroll.set_child(self.rows)
+        overlay = Gtk.Overlay(child=self.table_scroll)
         self.banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
                               halign=Gtk.Align.FILL, valign=Gtk.Align.START, visible=False)
         self.banner.add_css_class('progress-banner')
@@ -129,6 +131,69 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.attention_title, self.attention_summary, self.attention_count = labels
         self.views.add_named(attention, 'attention')
         self.set_child(self.views)
+        self.auto_height = True
+        self.setting_height = False
+        self.height_layout_ready = False
+        self.height_fit_pending = False
+        self.connect('realize', self.watch_height_layout)
+        self.connect('notify::default-height', self.height_changed)
+
+    def watch_height_layout(self, _window):
+        surface = self.get_surface()
+        surface.connect('layout', self.queue_height_fit)
+        surface.connect('enter-monitor', self.queue_height_fit)
+        surface.connect('notify::state', self.queue_height_fit)
+
+    def height_is_constrained(self):
+        surface = self.get_surface()
+        return surface is not None and bool(surface.get_state() & (
+            Gdk.ToplevelState.MAXIMIZED | Gdk.ToplevelState.FULLSCREEN | Gdk.ToplevelState.TILED))
+
+    def height_changed(self, _window, _property):
+        if (self.height_layout_ready and self.get_mapped()
+                and not self.setting_height and not self.height_is_constrained()):
+            self.auto_height = False
+
+    def queue_height_fit(self, *_):
+        if self.auto_height and not self.height_fit_pending:
+            self.height_fit_pending = True
+            GLib.idle_add(self.fit_after_layout)
+
+    def fit_after_layout(self):
+        self.height_fit_pending = False
+        if self.get_mapped():
+            self.fit_table_height()
+            self.height_layout_ready = True
+        return GLib.SOURCE_REMOVE
+
+    def fit_table_height(self):
+        if (not self.auto_height or self.height_is_constrained()
+                or self.views.get_visible_child_name() != 'table'
+                or self.rows.get_first_child() is None):
+            return
+        # GTK creates the client-side title bar when the window is realized.
+        self.realize()
+        width = self.table_scroll.get_width() or self.get_default_size().width
+        vertical = Gtk.Orientation.VERTICAL
+        if self.views.get_height() > 0:
+            chrome = self.get_height() - self.views.get_height()
+        else:
+            chrome = self.measure(vertical, width).minimum - self.views.measure(vertical, width).minimum
+        content = self.rows.measure(vertical, width).natural
+        surface = self.get_surface()
+        display = self.get_display()
+        monitor = display.get_monitor_at_surface(surface) if surface is not None else None
+        if monitor is None:
+            monitor = display.get_monitors().get_item(0)
+        cap = int(monitor.get_geometry().height * 0.8) if monitor is not None else 600
+        height = min(content + max(0, chrome), cap)
+        if height == self.get_default_size().height:
+            return
+        self.setting_height = True
+        try:
+            self.set_property('default-height', height)
+        finally:
+            self.setting_height = False
 
     @staticmethod
     def create_result_view(css_class, line_limits):
@@ -186,18 +251,19 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.attention_count.set_tooltip_text(status)
         self.views.set_visible_child_name('attention')
 
-    def render(self, history, now, error=None, result=None, stats=None):
+    def render(self, history, now, error=None, result=None, stats=None, weekly_usage=None):
         elapsed = int(history.clock.total(result[0] if result else now) // 60)
         baseline = history.baseline(result[0] if result else now)
         attention = history.attention_tasks()
+        current_heading = history.current_heading(result[0] if result else now)
         signature = (history.tasks, baseline, history.pending.copy(), error, result,
                      self.get_title(), stats, attention)
         if self.last_render == signature:
-            if elapsed != self.elapsed_minutes:
-                if result and result[1]:
+            if result and result[1]:
+                if elapsed != self.elapsed_minutes:
                     self.show_completed(result[2], elapsed, stats)
-                elif not attention:
-                    self.update_task_heading(elapsed)
+            elif not attention:
+                self.update_headings(elapsed, current_heading, weekly_usage)
             return
         self.last_render = signature
         if result and result[1]:
@@ -227,15 +293,17 @@ class SessionWindow(Gtk.ApplicationWindow):
             self.rows.set_margin_top(0)
         table = Gtk.Grid(column_spacing=10, row_spacing=7, margin_top=8, margin_bottom=8,
                          margin_start=6, margin_end=6)
-        for col, header in enumerate(('Task', '-10min', 'Now', 'Agents', 'Current work')):
+        for col, header in enumerate(('Task', '-15min', current_heading, 'Agents', 'Current work')):
             label = self.cell(table, col, 0, header, wrap_at=18 if col == 4 else 0,
                               bold=True, header=True)
             label.add_css_class('table-header')
             if col == 0:
                 label.set_width_chars(len('Task · 12min'))
-                label.set_ellipsize(Pango.EllipsizeMode.END)
                 self.task_heading = label
-                self.update_task_heading(elapsed)
+            elif col == 2:
+                self.current_heading = label
+        self.rendered_headings = None
+        self.update_headings(elapsed, current_heading, weekly_usage)
         for row, task in enumerate(history.tasks.values(), 1):
             earlier = baseline.get(task.id)
             advanced = task.advanced_since(earlier)
@@ -270,12 +338,29 @@ class SessionWindow(Gtk.ApplicationWindow):
         while child := self.rows.get_first_child():
             self.rows.remove(child)
         self.rows.append(table)
+        if self.get_mapped():
+            self.queue_height_fit()
+        else:
+            self.fit_table_height()
 
-    def update_task_heading(self, elapsed):
+    def update_headings(self, elapsed, current, weekly_usage):
+        headings = (elapsed, current, weekly_usage)
+        if headings == self.rendered_headings:
+            return
+        self.rendered_headings = headings
         self.elapsed_minutes = elapsed
         text = f'Task · {elapsed}min'
+        tooltip = f'{elapsed} minutes of execution'
+        if weekly_usage is not None:
+            remaining, fetched = weekly_usage
+            text += f' · {remaining}% left'
+            tooltip += f'\nCodex weekly usage · {remaining}% left'
+            tooltip += time.strftime(' · checked %Y-%m-%d %H:%M', time.localtime(fetched))
         self.task_heading.set_markup(f'<b>{text}</b>')
-        self.task_heading.set_tooltip_text(f'{elapsed} minutes of execution')
+        self.task_heading.set_tooltip_text(tooltip)
+        self.current_heading.set_markup(f'<b>{current}</b>')
+        if self.get_mapped():
+            self.queue_height_fit()
 
     @staticmethod
     def cell(grid, col, row, text, wrap_at=0, bold=False, changed=False, icon='', header=False):
@@ -328,6 +413,8 @@ class ProgressWindow(Gtk.Application):
         self.errors = {}
         self.policy_changes = {}
         self.refresh_in_progress = False
+        self.weekly_usage = None
+        self.weekly_usage_in_progress = False
         self.started = False
         self.stopping = False
         self.timers = []
@@ -352,7 +439,7 @@ class ProgressWindow(Gtk.Application):
 
             window = SessionWindow(self, 'Demo project - Sample session')
             now = time.time()
-            window.render(example(now), now)
+            window.render(example(now), now, weekly_usage=(41, now))
             show_passively(window)
             return
         self.hold()  # Keep discovering sessions even when all table windows are closed.
@@ -365,8 +452,33 @@ class ProgressWindow(Gtk.Application):
 
     def start_monitoring(self):
         self.refresh()
+        if self.provider == 'codex':
+            self.refresh_weekly_usage()
+            self.timers.append(GLib.timeout_add_seconds(5 * 60, self.refresh_weekly_usage))
         self.timers.append(GLib.timeout_add_seconds(2, self.refresh))
         self.timers.append(GLib.timeout_add_seconds(1, self.tick))
+
+    def refresh_weekly_usage(self):
+        if self.weekly_usage_in_progress:
+            return True
+        self.weekly_usage_in_progress = True
+
+        def fetch():
+            try:
+                remaining = read_weekly_remaining()
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                GLib.idle_add(self.finish_weekly_usage, False, None)
+            else:
+                GLib.idle_add(self.finish_weekly_usage, True, remaining)
+
+        threading.Thread(target=fetch, daemon=True).start()
+        return True
+
+    def finish_weekly_usage(self, fetched, remaining):
+        self.weekly_usage_in_progress = False
+        if not self.stopping and fetched:
+            self.weekly_usage = (remaining, time.time()) if remaining is not None else None
+        return False
 
     def check_terminal_lifetime(self):
         import fcntl
@@ -632,7 +744,8 @@ class ProgressWindow(Gtk.Application):
             if not self.deliver_policy(session_id, history, now) and not result:
                 self.check_due(session_id, history, now)
         error = None if result else self.errors.get((session_id, history.turn_id))
-        self.session_windows[session_id].render(history, now, error, result, stats)
+        self.session_windows[session_id].render(
+            history, now, error, result, stats, weekly_usage=self.weekly_usage)
 
     def deliver_policy(self, session_id, history, now):
         change = self.policy_changes.get(session_id)

@@ -3,7 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from progress_viewer.steering import ProxyAppServer
+from progress_viewer.steering import ProxyAppServer, weekly_remaining
 
 PROJECT = Path(__file__).resolve().parent.parent
 
@@ -39,6 +39,14 @@ while data := os.read(0, 65536):
 
 
 class InstallationTest(unittest.TestCase):
+    def test_weekly_remaining_uses_duration_and_preserves_zero(self):
+        short = {'windowDurationMins': 300, 'usedPercent': 13}
+        weekly = {'windowDurationMins': 10080, 'usedPercent': 59}
+        self.assertEqual(weekly_remaining({'rateLimits': {'primary': short, 'secondary': weekly}}), 41)
+        self.assertEqual(weekly_remaining({'rateLimits': {'primary': dict(weekly, usedPercent=100)}}), 0)
+        self.assertIsNone(weekly_remaining({'rateLimits': {'primary': short}}))
+        self.assertIsNone(weekly_remaining({}))
+
     def test_install_guide_contains_the_complete_reporting_block(self):
         install = (PROJECT / 'INSTALL.md').read_text(encoding='utf-8')
         copied = install.split('<!-- reporting-block:start -->\n````markdown\n', 1)[1].split(
