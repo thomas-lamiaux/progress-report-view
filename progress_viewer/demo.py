@@ -1,9 +1,10 @@
 """A fixed sample comparison for the demo window."""
-from .progress import History
+from .progress import History, format_model_label
 
 
 def example(now):
     history = History()
+    history.model_label = format_model_label('gpt-6.2-sol', 'medium')
     history.clock.start(now - 18 * 60)
     history.record_report(now - 16 * 60, """**Task progress**
 - [ ] T1 | Fix config loading | In progress | 35% | 0 | Normal | Config audit (On it) | — | Reproducing the failure

@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from progress_viewer.progress import GoalSnapshot, History, Rollout, parse_report
+from progress_viewer.progress import GoalSnapshot, History, Rollout, format_model_label, parse_report
 from progress_viewer.demo import example
 
 
@@ -33,6 +33,25 @@ class HistoryTest(unittest.TestCase):
         self.history = History()
         self.history.record(event(100, {'type': 'task_started', 'turn_id': 'turn'}))
         self.history.record(message(110, report()))
+
+    def test_format_model_label(self):
+        self.assertEqual(format_model_label('gpt-6.2-sol', 'medium'), 'Sol 6.2 Medium')
+        self.assertEqual(format_model_label('gpt-6-astra', 'high'), 'Astra High')
+        self.assertEqual(format_model_label('custom-model', None), 'custom-model')
+        self.assertIsNone(format_model_label(None, 'high'))
+
+    def test_model_label_follows_current_turn_and_survives_stop(self):
+        self.history.record(event(120, {'turn_id': 'turn', 'model': 'gpt-6.2-sol',
+                                        'effort': 'medium'}, 'turn_context'))
+        self.assertEqual(self.history.model_label, 'Sol 6.2 Medium')
+        self.history.record(event(130, {'type': 'turn_aborted', 'turn_id': 'turn'}))
+        self.assertEqual(self.history.model_label, 'Sol 6.2 Medium')
+        self.history.record(event(140, {'type': 'task_started', 'turn_id': 'next'}))
+        self.history.record(event(150, {'turn_id': 'turn', 'model': 'outdated'}, 'turn_context'))
+        self.assertIsNone(self.history.model_label)
+        self.history.record(event(160, {'turn_id': 'next', 'model': 'gpt-6-astra',
+                                        'effort': 'high'}, 'turn_context'))
+        self.assertEqual(self.history.model_label, 'Astra High')
 
     def test_cutoff_and_renamed_task(self):
         self.history.record(message(150, report(percent=40)))

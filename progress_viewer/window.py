@@ -25,6 +25,7 @@ TABLE_CSS = b"""
 .progress-terminal { background-color: #380c2a; color: #ffffff; }
 .progress-terminal label { font-family: monospace; font-size: 16px; }
 .progress-terminal .table-header { color: #f9e2af; }
+.progress-terminal .status-grid { border-bottom: 2px solid #593b4f; padding: 7px 11px; }
 .progress-terminal .header-rule {
     background: #593b4f; min-height: 4px;
 }
@@ -102,9 +103,8 @@ class SessionWindow(Gtk.ApplicationWindow):
         super().__init__(application=application, title=title)
         self.set_default_size(900, 280)
         self.last_render = None
-        self.task_heading = None
         self.current_heading = None
-        self.rendered_headings = None
+        self.rendered_table_labels = None
         self.elapsed_minutes = None
         self.table_scroll = Gtk.ScrolledWindow(vexpand=True, focusable=True)
         self.table_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -122,6 +122,16 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.banner.append(self.result_summary)
         overlay.add_overlay(self.banner)
         overlay.set_measure_overlay(self.banner, False)
+        self.status_grid = Gtk.Grid(column_spacing=16, column_homogeneous=True)
+        self.status_grid.add_css_class('status-grid')
+        status_fields = []
+        for column in range(3):
+            label = Gtk.Label(xalign=0, selectable=True, wrap=True,
+                              wrap_mode=Pango.WrapMode.WORD_CHAR, width_chars=1)
+            self.status_grid.attach(label, column, 0, 1, 1)
+            status_fields.append(label)
+        self.status_time, self.status_model, self.status_budget = status_fields
+        self.rows.append(self.status_grid)
         self.views = Gtk.Stack()
         self.views.add_named(overlay, 'table')
         completed, labels = self.create_result_view('progress-completed', (1, 2, 1))
@@ -157,7 +167,8 @@ class SessionWindow(Gtk.ApplicationWindow):
     def queue_height_fit(self, *_):
         if self.auto_height and not self.height_fit_pending:
             self.height_fit_pending = True
-            GLib.idle_add(self.fit_after_layout)
+            # Defer measurement until layout completes without waiting for scroll animations to idle.
+            GLib.timeout_add(1, self.fit_after_layout)
 
     def fit_after_layout(self):
         self.height_fit_pending = False
@@ -263,7 +274,7 @@ class SessionWindow(Gtk.ApplicationWindow):
                 if elapsed != self.elapsed_minutes:
                     self.show_completed(result[2], elapsed, stats)
             elif not attention:
-                self.update_headings(elapsed, current_heading, weekly_usage)
+                self.update_table_labels(elapsed, current_heading, weekly_usage, history.model_label)
             return
         self.last_render = signature
         if result and result[1]:
@@ -297,13 +308,10 @@ class SessionWindow(Gtk.ApplicationWindow):
             label = self.cell(table, col, 0, header, wrap_at=18 if col == 4 else 0,
                               bold=True, header=True)
             label.add_css_class('table-header')
-            if col == 0:
-                label.set_width_chars(len('Task · 12min'))
-                self.task_heading = label
-            elif col == 2:
+            if col == 2:
                 self.current_heading = label
-        self.rendered_headings = None
-        self.update_headings(elapsed, current_heading, weekly_usage)
+        self.rendered_table_labels = None
+        self.update_table_labels(elapsed, current_heading, weekly_usage, history.model_label)
         for row, task in enumerate(history.tasks.values(), 1):
             earlier = baseline.get(task.id)
             advanced = task.advanced_since(earlier)
@@ -336,7 +344,7 @@ class SessionWindow(Gtk.ApplicationWindow):
         # Focusing a selectable label can select its entire text on opening.
         if focus is None or focus.is_ancestor(self.rows):
             self.set_focus(self.table_scroll)
-        while child := self.rows.get_first_child():
+        if child := self.status_grid.get_next_sibling():
             self.rows.remove(child)
         self.rows.append(table)
         if self.get_mapped():
@@ -344,21 +352,26 @@ class SessionWindow(Gtk.ApplicationWindow):
         else:
             self.fit_table_height()
 
-    def update_headings(self, elapsed, current, weekly_usage):
-        headings = (elapsed, current, weekly_usage)
-        if headings == self.rendered_headings:
+    def update_table_labels(self, elapsed, current, weekly_usage, model_label):
+        labels = (elapsed, current, weekly_usage, model_label)
+        if labels == self.rendered_table_labels:
             return
-        self.rendered_headings = headings
+        self.rendered_table_labels = labels
         self.elapsed_minutes = elapsed
-        text = f'Task · {elapsed}min'
-        tooltip = f'{elapsed} minutes of execution'
+        budget = '—'
+        tooltip = None
         if weekly_usage is not None:
             remaining, fetched = weekly_usage
-            text += f' · {remaining}% left'
-            tooltip += f'\nCodex weekly usage · {remaining}% left'
-            tooltip += time.strftime(' · checked %Y-%m-%d %H:%M', time.localtime(fetched))
-        self.task_heading.set_markup(f'<b>{text}</b>')
-        self.task_heading.set_tooltip_text(tooltip)
+            budget = f'{remaining}%'
+            checked = time.strftime('%Y-%m-%d %H:%M', time.localtime(fetched))
+            tooltip = f'Codex weekly usage checked {checked}'
+        fields = ((self.status_time, 'Time', f'{elapsed}min'),
+                  (self.status_model, 'Model', model_label or '—'),
+                  (self.status_budget, 'Weekly Budget Left', budget))
+        for label, name, value in fields:
+            label.set_markup(f'<span foreground="#f9e2af"><b>{name}:</b></span> '
+                             f'{GLib.markup_escape_text(value)}')
+        self.status_budget.set_tooltip_text(tooltip)
         self.current_heading.set_markup(f'<b>{current}</b>')
         if self.get_mapped():
             self.queue_height_fit()

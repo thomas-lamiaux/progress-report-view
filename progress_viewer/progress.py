@@ -157,6 +157,22 @@ class GoalSnapshot:
         return cls((goal['createdAt'], goal.get('objective')), status, ended_at)
 
 
+def format_model_label(model, effort):
+    if not isinstance(model, str) or not model.strip():
+        return None
+    model = model.strip()
+    match = re.fullmatch(r'gpt-(6(?:\.\d+)?)-(sol|astra|terra|luna)', model)
+    if match:
+        version, family = match.groups()
+        model = family.title()
+        if version != '6':
+            model += f' {version}'
+    if isinstance(effort, str) and effort.strip():
+        effort = effort.strip()
+        model += ' ' + {'xhigh': 'Extra High', 'none': 'No reasoning'}.get(effort, effort.title())
+    return model
+
+
 class History:
     def __init__(self, interval=900, goal_snapshot=None):
         self.interval = interval
@@ -181,6 +197,7 @@ class History:
         self.last_report = None
         self.policy_ack = None
         self.originator = None
+        self.model_label = None
         self.clock = ExecutionClock()
 
     def record(self, event):
@@ -190,6 +207,10 @@ class History:
             kind = payload.get('type')
             if event['type'] == 'session_meta':
                 self.originator = payload.get('originator')
+            elif event['type'] == 'turn_context':
+                context_turn = payload.get('turn_id')
+                if self.turn_id and (context_turn is None or context_turn == self.turn_id):
+                    self.model_label = format_model_label(payload.get('model'), payload.get('effort'))
             elif event['type'] == 'event_msg':
                 self.record_turn(kind, payload, timestamp)
             elif event['type'] == 'response_item' and not self.plan_mode:
@@ -248,6 +269,7 @@ class History:
         turn_id = payload.get('turn_id')
         if kind == 'task_started' and turn_id and turn_id != self.turn_id:
             self.turn_id = turn_id
+            self.model_label = None
             self.turn_started = timestamp
             self.plan_mode = payload.get('collaboration_mode_kind') == 'plan'
             attribution = payload.get('turn_attribution') or {}
