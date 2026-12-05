@@ -162,6 +162,8 @@ def AppServer(name='codex-progress'):
 
 
 def weekly_remaining(response):
+    if not isinstance(response, dict):
+        raise ValueError('Invalid account rate limits response')
     limits = response.get('rateLimits')
     if not isinstance(limits, dict):
         return None

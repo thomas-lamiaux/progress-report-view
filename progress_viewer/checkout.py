@@ -71,7 +71,7 @@ def snapshot(directory):
             raise SnapshotError('Checkout path points outside the repository')
         try:
             info = path.lstat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             changed[name] = None
             continue
         if stat.S_ISLNK(info.st_mode):
@@ -88,6 +88,10 @@ def snapshot(directory):
             file = File(mode, data)
         elif stat.S_ISDIR(info.st_mode) and (path / '.git').exists():
             file = File(b'160000', git(path, 'rev-parse', '--verify', 'HEAD').strip())
+        elif stat.S_ISDIR(info.st_mode):
+            # Git reports the old file as deleted and lists the new children separately.
+            changed[name] = None
+            continue
         else:
             raise SnapshotError('Unsupported file in checkout snapshot')
         budget -= len(file.data)
@@ -106,6 +110,8 @@ def entry(tree, name):
     if not row:
         return None
     mode, kind, oid = row.partition(b'\t')[0].split()
+    if kind == b'tree':
+        return None
     if kind == b'commit':
         return File(mode, oid)
     if kind != b'blob' or int(git(tree.root, 'cat-file', '-s', oid.decode('ascii'))) > LIMIT:

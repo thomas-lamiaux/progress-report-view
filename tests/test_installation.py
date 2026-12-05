@@ -46,6 +46,8 @@ class InstallationTest(unittest.TestCase):
         self.assertEqual(weekly_remaining({'rateLimits': {'primary': dict(weekly, usedPercent=100)}}), 0)
         self.assertIsNone(weekly_remaining({'rateLimits': {'primary': short}}))
         self.assertIsNone(weekly_remaining({}))
+        with self.assertRaises(ValueError):
+            weekly_remaining(None)
 
     def test_install_guide_contains_the_complete_reporting_block(self):
         install = (PROJECT / 'INSTALL.md').read_text(encoding='utf-8')

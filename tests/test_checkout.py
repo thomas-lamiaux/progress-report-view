@@ -53,6 +53,24 @@ class CheckoutTest(unittest.TestCase):
         self.write('existing edit', 'already edited\n')
         self.assertEqual(diff(snapshot(self.root), snapshot(self.root)).text(), 'No file changes')
 
+    def test_file_directory_replacements_before_and_after_commit(self):
+        path = self.root / 'committed.txt'
+        original = snapshot(self.root)
+        path.unlink()
+        path.mkdir()
+        child = path / 'nested'
+        child.write_bytes(b'one\ntwo\n')
+        expected = DiffStats(2, 2, 1)
+        self.assertEqual(diff(original, snapshot(self.root)), expected)
+        self.git('add', '--all')
+        self.git('commit', '-qm', 'Replace file with directory')
+        directory = snapshot(self.root)
+        self.assertEqual(diff(original, directory), expected)
+        child.unlink()
+        path.rmdir()
+        path.write_bytes(b'original\n')
+        self.assertEqual(diff(directory, snapshot(self.root)), DiffStats(2, 1, 2))
+
     def test_requires_a_usable_checkout(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(SnapshotError):

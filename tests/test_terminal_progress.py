@@ -1,10 +1,11 @@
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
 
-from progress_viewer.claude_progress import ClaudeRollout, ClaudeSession
+from progress_viewer.claude_progress import ClaudeRollout, ClaudeSession, sessions
 from progress_viewer.terminal import interactive, options_for_claude
 from test_progress import report
 
@@ -25,6 +26,52 @@ class TerminalProgressTest(unittest.TestCase):
             self.assertFalse(interactive(provider, arguments), (provider, arguments))
         self.assertTrue(interactive('codex', ['-m', 'model', 'resume']))
         self.assertTrue(interactive('claude', ['--resume', 'project']))
+        self.assertTrue(interactive('claude', ['--', '--print']))
+        self.assertTrue(interactive('codex', ['--', '--help']))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'requires terminal file locks')
+    def test_discovery_tails_complete_records_and_forgets_closed_sessions(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'events.jsonl'
+            start = {'name': 'SessionStart', 'time': 100, 'session_id': 'a',
+                     'cwd': directory, 'transcript_path': str(root / 'transcript')}
+            cache = {}
+            with path.with_suffix('.lock').open('w') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX)
+                write_records(path, [start])
+                self.assertEqual([s.id for s in sessions(root, cache)], ['a'])
+                log, _ = cache[path]
+                offset = log.offset
+                with path.open('a') as stream:
+                    stream.write('{"name":"SessionEnd","session_id":"a"}')
+                self.assertEqual([s.id for s in sessions(root, cache)], ['a'])
+                self.assertEqual(log.offset, offset)
+                with path.open('a') as stream:
+                    stream.write('\n')
+                self.assertEqual(list(sessions(root, cache)), [])
+                replacement = root / 'replacement'
+                write_records(replacement, [dict(start, session_id='b')])
+                replacement.replace(path)
+                self.assertEqual([s.id for s in sessions(root, cache)], ['b'])
+            self.assertEqual(list(sessions(root, cache)), [])
+            self.assertFalse(cache)
+
+    def test_replaced_transcript_replays_hooks_and_clears_old_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            watcher = ClaudeRollout(ClaudeSession('a', directory, root / 'log', root / 'events', 100))
+            write_records(root / 'events', [{'name': 'UserPromptSubmit', 'session_id': 'a', 'time': 110}])
+            record = {'type': 'assistant', 'timestamp': '1970-01-01T00:02:00+00:00',
+                      'message': {'content': [{'type': 'text', 'text': report()}]}}
+            write_records(root / 'log', [record])
+            self.assertTrue(watcher.read().tracked)
+            (root / 'replacement').touch()
+            (root / 'replacement').replace(root / 'log')
+            self.assertFalse(watcher.read().tracked)
+            write_records(root / 'log', [record])
+            self.assertTrue(watcher.read().tracked)
 
     def test_claude_settings_keep_existing_hooks_and_options(self):
         previous = {'other': 4, 'hooks': {'Stop': [{'matcher': 'old'}]}}

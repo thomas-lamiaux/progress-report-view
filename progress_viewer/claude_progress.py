@@ -36,50 +36,77 @@ def record_hook(path, event):
                                                   'additionalContext': instructions}}))
 
 
-def read_events(path, offset=0):
-    records = []
-    try:
-        with path.open('rb') as stream:
-            stream.seek(offset)
+class EventLog:
+    """Tail complete JSON records and detect when their history needs replaying."""
+
+    def __init__(self, path):
+        self.path = path
+        self.offset = 0
+        self.identity = None
+
+    def read(self):
+        try:
+            stream = self.path.open('rb')
+        except FileNotFoundError:
+            return [], False
+        with stream:
+            stat = os.fstat(stream.fileno())
+            identity = (stat.st_dev, stat.st_ino)
+            reset = self.identity is not None and (identity != self.identity or stat.st_size < self.offset)
+            if reset:
+                self.offset = 0
+            self.identity = identity
+            stream.seek(self.offset)
+            records = []
             for line in stream:
                 if not line.endswith(b'\n'):
                     break
-                offset += len(line)
+                self.offset += len(line)
                 try:
                     record = json.loads(line)
-                    if isinstance(record, dict):
-                        records.append(record)
                 except (UnicodeError, ValueError):
                     continue
-    except FileNotFoundError:
-        pass
-    return records, offset
+                if isinstance(record, dict):
+                    records.append(record)
+            return records, reset
 
 
-def sessions(directory):
+def sessions(directory, cache):
     import fcntl
     from .terminal import try_lock
 
-    for path in directory.glob('*.jsonl'):
+    paths = set(directory.glob('*.jsonl'))
+    for path in cache.keys() - paths:
+        del cache[path]
+    for path in paths:
         try:
             with path.with_suffix('.lock').open('r') as lease:
                 if try_lock(lease, fcntl.LOCK_EX):
                     path.unlink(missing_ok=True)
                     path.with_suffix('.lock').unlink(missing_ok=True)
+                    cache.pop(path, None)
                     continue
-                records, _ = read_events(path)
+                log, session = cache[path] if path in cache else (EventLog(path), None)
+                records, reset = log.read()
         except FileNotFoundError:
+            cache.pop(path, None)
             continue
-        session = None
+        if reset:
+            session = None
         for record in records:
             if record.get('name') == 'SessionStart':
                 if session and record.get('source') == 'compact':
+                    continue
+                if (not all(isinstance(record.get(key), str) and record[key]
+                            for key in ('session_id', 'cwd', 'transcript_path'))
+                        or not isinstance(record.get('time'), (float, int))):
                     continue
                 session = ClaudeSession(record['session_id'], record['cwd'],
                                         Path(record['transcript_path']), path, record['time'])
             elif (record.get('name') == 'SessionEnd' and session
                   and record.get('session_id') == session.id):
                 session = None
+        cache[path] = log, session
         if session:
             yield session
 
@@ -89,14 +116,24 @@ class ClaudeRollout:
         self.session = session
         self.path = session.transcript
         self.history = History()
-        self.event_offset = 0
-        self.transcript_offset = 0
+        self.events = EventLog(session.events)
+        self.transcript = EventLog(self.path)
 
     def read(self):
-        records, self.event_offset = read_events(self.session.events, self.event_offset)
-        messages, self.transcript_offset = read_events(self.path, self.transcript_offset)
+        records, events_reset = self.events.read()
+        messages, transcript_reset = self.transcript.read()
+        if events_reset or transcript_reset:
+            # Both streams contribute to one timeline. Replay the unchanged one too.
+            self.history = History()
+            if not events_reset:
+                self.events.offset = 0
+                records, _ = self.events.read()
+            if not transcript_reset:
+                self.transcript.offset = 0
+                messages, _ = self.transcript.read()
         events = [(r['time'], r) for r in records
-                  if r.get('session_id') == self.session.id and r['time'] >= self.session.started]
+                  if r.get('session_id') == self.session.id and isinstance(r.get('name'), str)
+                  and isinstance(r.get('time'), (float, int)) and r['time'] >= self.session.started]
         for record in messages:
             if record.get('type') != 'assistant' or record.get('isSidechain'):
                 continue

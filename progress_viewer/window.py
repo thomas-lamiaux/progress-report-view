@@ -131,6 +131,7 @@ class SessionWindow(Gtk.ApplicationWindow):
             self.status_grid.attach(label, column, 0, 1, 1)
             status_fields.append(label)
         self.status_time, self.status_model, self.status_budget = status_fields
+        self.status_time.set_xalign(0.5)
         self.rows.append(self.status_grid)
         self.views = Gtk.Stack()
         self.views.add_named(overlay, 'table')
@@ -422,6 +423,7 @@ class ProgressWindow(Gtk.Application):
         self.checkout_updates = SimpleQueue()
         self.monitor_started = time.time()
         self.rollouts = {}
+        self.claude_session_logs = {}
         self.dismissed = {}
         self.retry_after = {}
         self.errors = {}
@@ -601,7 +603,7 @@ class ProgressWindow(Gtk.Application):
             from .claude_progress import ClaudeRollout, sessions
 
             current = {}
-            for terminal in sessions(self.runtime):
+            for terminal in sessions(self.runtime, self.claude_session_logs):
                 rollout = self.rollouts.get(terminal.id)
                 if not rollout or rollout.session != terminal:
                     self.rollouts[terminal.id] = ClaudeRollout(terminal)

@@ -69,9 +69,10 @@ def main():
     modes.add_argument('--doctor', action='store_true', help='Check dependencies and daemon without opening a window')
     modes.add_argument('--policy', action='store_true', help='Print this Codex session’s pause settings as JSON')
     args = parser.parse_args()
-    if (args.provider == 'claude' and not args.terminal_runtime
-            or args.viewer_lock is not None and not args.terminal_runtime):
+    if not args.terminal_runtime and (args.provider == 'claude' or args.viewer_lock is not None):
         parser.error('terminal viewer arguments require a terminal runtime directory')
+    if args.policy and args.provider == 'claude':
+        parser.error('--policy applies to Codex sessions only')
     if args.check_after < 1:
         parser.error('--check-after must be positive')
     if args.doctor:

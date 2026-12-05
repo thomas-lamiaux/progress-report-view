@@ -30,8 +30,9 @@ def interactive(provider, args):
             '--remote-control', '--rc', '--safe-mode'}
     if provider == 'claude':
         skip.update({'-p', '--print'})
+    options = args[:args.index('--')] if '--' in args else args
     if any(arg.split('=', 1)[0] in skip or (provider == 'claude' and arg.startswith('-p')
-                                           and not arg.startswith('--')) for arg in args):
+                                           and not arg.startswith('--')) for arg in options):
         return False
     if provider == 'claude':
         return not args or args[0] not in CLAUDE_COMMANDS
