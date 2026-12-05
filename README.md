@@ -11,6 +11,14 @@ stay visible until you close the window or start new work in that session.
 - Project generated with an LLM.
 - If you find an issue, ask your coding agent to investigate it and open a pull request.
 
+## How it works
+
+1. A [reporting block in `AGENTS.md`](INSTALL.md#set-up-agentsmd) tells Codex when to post a **Task progress** checklist and what each row should contain. Claude Code receives similar instructions through session hooks.
+2. The agent writes the checklist in chat. Each task keeps the same ID across updates and carries its status, estimated percentage, last verified milestone, and current work.
+3. The Python viewer reads new entries from the local Codex session log or Claude Code transcript and parses the checklist rows.
+4. The viewer matches rows by task ID and keeps a timestamped history. The GTK window uses that history to show the latest estimate alongside the estimate from 15 minutes earlier.
+5. The weekly budget comes from a separate source. The viewer asks the local Codex daemon for account usage limits every five minutes.
+
 ## Features
 
 - **Catch up at a glance.** Come back to a running Codex or Claude Code session and see what finished while you were away, which tasks are still moving, and where subagents are helping. In the example above, the config fix is complete while two subagents are investigating a flaky test.
