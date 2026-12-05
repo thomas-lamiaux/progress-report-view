@@ -106,7 +106,7 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.current_heading = None
         self.rendered_headings = None
         self.elapsed_minutes = None
-        self.table_scroll = Gtk.ScrolledWindow(vexpand=True)
+        self.table_scroll = Gtk.ScrolledWindow(vexpand=True, focusable=True)
         self.table_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.rows.add_css_class('progress-terminal')
@@ -333,8 +333,9 @@ class SessionWindow(Gtk.ApplicationWindow):
                 label.set_tooltip_text(task.work if show_evidence else task.evidence)
             label.set_hexpand(True)
         focus = self.get_focus()
-        if focus and focus.is_ancestor(self.rows):
-            self.set_focus(None)
+        # Focusing a selectable label can select its entire text on opening.
+        if focus is None or focus.is_ancestor(self.rows):
+            self.set_focus(self.table_scroll)
         while child := self.rows.get_first_child():
             self.rows.remove(child)
         self.rows.append(table)
