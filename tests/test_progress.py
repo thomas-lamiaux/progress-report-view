@@ -312,6 +312,14 @@ class HistoryTest(unittest.TestCase):
     def test_positive_milestone_needs_evidence(self):
         self.assertIsNone(parse_report(report(1).replace('Confirmed result', '—')))
 
+    def test_substeps_keep_title_indentation_and_report_order(self):
+        titles = ['Step 1', '↳ Substep 1', '  ↳ Sub-substep 1', '  ↳ Sub-substep 2',
+                  '↳ Substep 2', 'Step 2']
+        rows = [report(title=title, percent=40).splitlines()[1].replace('T1 |', f'T{i} |', 1)
+                for i, title in enumerate(titles, 1)]
+        tasks, _ = parse_report('\n'.join(['**Task progress**', *rows]))
+        self.assertEqual([task.title for task in tasks.values()], titles)
+
     def test_percent_estimates_and_legacy_reports(self):
         self.assertEqual(self.history.tasks['T1'].progress_text, '?')
         estimated = report().replace('In progress | 0', 'In progress | 45% | 0')

@@ -29,6 +29,21 @@ assessment, assignees, last verified milestone, and current work. Keep each task
 reserve ` | ` for field separators. Status is Pending, In progress,
 Blocked, Done, or Cancelled. Mark a Done item with `[x]`.
 
+Break complex steps into substeps. Give each substep its own checklist row
+and stable task ID, and list it directly below its parent or its preceding
+sibling. Start the title with `↳ ` for a substep or `  ↳ ` for a sub-substep
+(two spaces before the arrow). Put the spaces in the title field, after the
+separator, and keep the checklist markers aligned.
+
+```text
+Step 1
+↳ Substep 1
+  ↳ Sub-substep 1
+  ↳ Sub-substep 2
+↳ Substep 2
+Step 2
+```
+
 Estimate the percent complete from confirmed work and remaining steps. Use
 whole percentages, 0% for Pending and 100% only for Done. Keep the reported
 estimate and milestone steady until verified gains add up to at least five

@@ -82,7 +82,8 @@ def parse_report(message):
         row = ROW.fullmatch(line)
         if not row:
             break
-        fields = list(map(str.strip, row[1].split(' | ')))
+        raw_fields = row[1].split(' | ')
+        fields = list(map(str.strip, raw_fields))
         percent = None
         if len(fields) == 9:
             estimate = fields.pop(3).removesuffix('%')
@@ -92,6 +93,8 @@ def parse_report(message):
         if len(fields) != 8:
             return None
         key, title, status, count, assessment, agents, evidence, work = fields
+        if raw_fields[1].startswith('  ↳ '):
+            title = '  ' + title
         if (not TASK_ID.fullmatch(key) or key in tasks or not title or status not in STATES
                 or assessment not in ASSESSMENTS or not re.fullmatch(r'[0-9]{1,9}', count)
                 or (int(count) and evidence in {'', '—'}) or not work):
