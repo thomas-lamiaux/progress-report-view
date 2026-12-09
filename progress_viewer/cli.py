@@ -1,10 +1,12 @@
 """Desktop launcher and installation diagnostic for Codex Progress."""
 import argparse
 import json
+import logging
 import os
 import shutil
 import sys
 from importlib import import_module
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
@@ -40,17 +42,71 @@ def doctor(sessions):
         print('Error: Codex CLI is missing from PATH. See INSTALL.md.', file=sys.stderr)
         return 1
     print(f'Codex CLI: {codex}')
-    from .steering import AppServer
+    from .progress import GoalSnapshot, Rollout
+    from .steering import list_threads
+
+    if sys.platform.startswith('linux') and os.environ.get('XDG_RUNTIME_DIR'):
+        import fcntl
+        from .terminal import runtime_directory, try_lock
+
+        runtime = runtime_directory('codex')
+        try:
+            with (runtime / 'viewer.lock').open('r') as lock:
+                running = not try_lock(lock, fcntl.LOCK_EX)
+        except FileNotFoundError:
+            running = False
+        except OSError as exc:
+            print(f'Viewer lock: {exc.strerror}')
+            running = None
+        if running is not None:
+            print(f'Viewer lock: {"held" if running else "free"}')
+        print(f'Viewer log: {runtime / "viewer.log"}')
 
     try:
-        with AppServer() as client:
-            loaded = client.request('thread/loaded/list', {})['data']
+        loaded = list_threads()
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         print(f'Error: local Codex connection failed ({exc}). Start Codex normally and check '
               'codex app-server daemon version from the same environment.', file=sys.stderr)
         return 1
     print(f'Local Codex daemon reachable ({len(loaded)} loaded sessions).')
+    cwd = Path.cwd()
+    sessions = sessions.resolve()
+    project_threads = [thread for thread in loaded
+                       if isinstance(thread.get('source'), str)
+                       and not thread['source'].lower().startswith('subagent')
+                       and not thread.get('parentThreadId') and thread.get('cwd')
+                       and cwd.is_relative_to(Path(thread['cwd']).resolve())]
+    if not project_threads:
+        print('No loaded sessions for this directory.')
+    for thread in project_threads:
+        path = Path(thread['path']).resolve() if thread.get('path') else None
+        if path is None or not path.is_relative_to(sessions):
+            reason = 'no session log under the configured directory'
+        else:
+            rollout = Rollout(path)
+            rollout.set_goal(GoalSnapshot.from_metadata(thread.get('progressGoal')))
+            try:
+                history = rollout.read()
+            except OSError as exc:
+                reason = f'unreadable log ({exc.strerror})'
+            else:
+                reason = session_report_status(history)
+                if history.originator not in (None, 'codex-tui'):
+                    reason += ', origin excluded by automatic terminal viewer'
+        status = thread.get('status', {}).get('type', 'unknown')
+        goal = thread.get('progressGoalStatus') or 'unknown'
+        print(f'Session {thread["id"][:8]} ({status}, goal {goal}): {reason}')
     return 0
+
+
+def session_report_status(history):
+    if history.plan_mode:
+        return 'Plan Mode'
+    if history.report_rejection:
+        return f'latest checklist rejected ({history.report_rejection[1]})'
+    if not history.tracked:
+        return 'no valid checklist for the current job'
+    return f'valid checklist ({len(history.tasks)} rows)'
 
 
 def main():
@@ -90,12 +146,45 @@ def main():
         print(json.dumps(args.policies.effective(os.environ.get('CODEX_THREAD_ID'))))
         return 0
 
+    runtime = args.terminal_runtime
     if sys.platform.startswith('linux'):
         os.environ.setdefault('GDK_BACKEND', 'x11,wayland')
+        if not args.demo and runtime is None and os.environ.get('XDG_RUNTIME_DIR'):
+            from .terminal import runtime_directory
+
+            runtime = runtime_directory(args.provider)
+    if runtime is not None:
+        try:
+            runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with (runtime / 'viewer.lock').open('a') as lock:
+                if args.terminal_runtime is None:
+                    import fcntl
+                    from .terminal import try_lock
+
+                    if not try_lock(lock, fcntl.LOCK_EX):
+                        parser.exit(0, f'Viewer already running for this profile. Log: {runtime / "viewer.log"}\n')
+                    args.profile_lock = True
+                handler = RotatingFileHandler(runtime / 'viewer.log', maxBytes=256 * 1024,
+                                              backupCount=1, encoding='utf-8')
+                logging.basicConfig(level=logging.INFO, handlers=[handler],
+                                    format='%(asctime)s %(levelname)s %(message)s')
+                logging.info('Starting %s viewer (PID %s)', args.provider, os.getpid())
+                try:
+                    return run_window(args, parser)
+                finally:
+                    logging.info('Viewer exited')
+                    handler.close()
+        except OSError as exc:
+            parser.exit(1, f'Error preparing viewer runtime: {exc}\n')
+    return run_window(args, parser)
+
+
+def run_window(args, parser):
     try:
         load_dependencies(live=not args.demo and args.provider == 'codex')
         from .window import ProgressWindow
     except (ImportError, ValueError) as exc:
+        logging.error('Unable to load desktop dependencies: %s', exc)
         parser.exit(1, f'Error: {exc}. See the platform setup in INSTALL.md.\n')
     app = ProgressWindow(args)
     if args.demo:

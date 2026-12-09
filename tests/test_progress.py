@@ -332,6 +332,36 @@ class HistoryTest(unittest.TestCase):
     def test_positive_milestone_needs_evidence(self):
         self.assertIsNone(parse_report(report(1).replace('Confirmed result', '—')))
 
+    def test_invisible_character_in_percentage_and_rejection_reason(self):
+        complete = report(1, percent=100, status='Done')
+        self.history.record(message(120, complete.replace('100%', '1\u200c00%')))
+        self.assertEqual(self.history.tasks['T1'].percent, 100)
+        self.history.record(message(130, complete.replace('100%', '101%')))
+        self.assertEqual(self.history.last_report, 120)
+        self.assertEqual(self.history.report_rejection, (130, 'invalid progress percentage'))
+        self.history.record(message(140, complete))
+        self.assertIsNone(self.history.report_rejection)
+
+    def test_incremental_read_defers_large_replays_and_catches_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.jsonl'
+            start = event(100, {'type': 'task_started', 'turn_id': 'turn'})
+            padding = event(105, {'type': 'unused', 'padding': 'x' * 1024})
+            events = [start] + [padding] * 2048 + [message(110, report(percent=40))]
+            path.write_text(''.join(json.dumps(entry) + '\n' for entry in events))
+            rollout = Rollout(path)
+            self.assertIsNone(rollout.read(incremental_only=True))
+            self.assertEqual(rollout.offset, 0)
+            self.assertEqual(rollout.read().tasks['T1'].percent, 40)
+            with path.open('a') as log:
+                log.write(json.dumps(message(120, report(1, percent=60))) + '\n')
+            self.assertEqual(rollout.read(incremental_only=True).tasks['T1'].percent, 60)
+            replacement = path.with_suffix('.new')
+            replacement.write_text(json.dumps(start) + '\n')
+            replacement.replace(path)
+            self.assertIsNone(rollout.read(incremental_only=True))
+            self.assertFalse(rollout.read().tracked)
+
     def test_substeps_keep_title_indentation_and_report_order(self):
         titles = ['Step 1', '↳ Substep 1', '  ↳ Sub-substep 1', '  ↳ Sub-substep 2',
                   '↳ Substep 2', 'Step 2']

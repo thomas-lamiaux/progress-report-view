@@ -65,12 +65,16 @@ class Task:
 
 
 def parse_report(message):
+    return report_details(message)[0]
+
+
+def report_details(message):
     lines = iter(message.splitlines())
     for line in lines:
         if line.strip() == '**Task progress**':
             break
     else:
-        return None
+        return None, None
     tasks = {}
     check = None
     for line in lines:
@@ -89,22 +93,22 @@ def parse_report(message):
         fields = list(map(str.strip, raw_fields))
         percent = None
         if len(fields) == 9:
-            estimate = fields.pop(3).removesuffix('%')
+            estimate = fields.pop(3).replace('\u200c', '').removesuffix('%')
             if not re.fullmatch(r'[0-9]{1,3}', estimate) or int(estimate) > 100:
-                return None
+                return None, 'invalid progress percentage'
             percent = int(estimate)
         if len(fields) != 8:
-            return None
+            return None, 'incorrect number of checklist fields'
         key, title, status, count, assessment, agents, evidence, work = fields
         if raw_fields[1].startswith('  ↳ '):
             title = '  ' + title
         if (not TASK_ID.fullmatch(key) or key in tasks or not title or status not in STATES
                 or assessment not in ASSESSMENTS or not re.fullmatch(r'[0-9]{1,9}', count)
                 or (int(count) and evidence in {'', '—'}) or not work):
-            return None
+            return None, 'invalid task ID, status, assessment, milestone, or required field'
         tasks[key] = Task(key, title, status, int(count), assessment, agents, evidence, work,
                           percent)
-    return (tasks, check) if tasks else None
+    return ((tasks, check), None) if tasks else (None, 'no checklist rows after the heading')
 
 
 class ExecutionClock:
@@ -201,6 +205,7 @@ class History:
         self.replies = {}
         self.stall_checks = {}
         self.last_report = None
+        self.report_rejection = None
         self.policy_ack = None
         self.originator = None
         self.model_label = None
@@ -275,6 +280,7 @@ class History:
         turn_id = payload.get('turn_id')
         if kind == 'task_started' and turn_id and turn_id != self.turn_id:
             self.turn_id = turn_id
+            self.report_rejection = None
             self.model_label = None
             self.turn_started = timestamp
             self.plan_mode = payload.get('collaboration_mode_kind') == 'plan'
@@ -361,9 +367,12 @@ class History:
         return ended, successful, summary
 
     def record_report(self, timestamp, message):
-        parsed = parse_report(message)
+        parsed, rejection = report_details(message)
         if parsed is None:
+            if rejection:
+                self.report_rejection = (timestamp, rejection)
             return
+        self.report_rejection = None
         tasks, check = parsed
         if acknowledgement := POLICY_ACK.search(message):
             self.policy_ack = acknowledgement[1]
@@ -439,16 +448,19 @@ class Rollout:
             self.goal_snapshot = snapshot
             self.identity = None  # Replay with the authoritative job boundary.
 
-    def read(self):
+    def read(self, *, incremental_only=False):
         with self.path.open('rb') as log:
             stat = os.fstat(log.fileno())
             identity = (stat.st_dev, stat.st_ino)
             if identity != self.identity or stat.st_size < self.offset:
+                if incremental_only:
+                    return None
                 self.history = History(self.interval, self.goal_snapshot)
                 self.offset = 0
                 self.identity = identity
             log.seek(self.offset)
-            for entry in log:
+            while self.offset < stat.st_size:
+                entry = log.readline(stat.st_size - self.offset)
                 if not entry.endswith(b'\n'):
                     break
                 self.offset += len(entry)

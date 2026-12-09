@@ -111,7 +111,8 @@ Task progress checklist and automatic dashboard check-ins.
 
 At the start of each execution job, decide whether to use progress tracking.
 Skip it for a straightforward quick request such as committing an already
-prepared change. Use it for substantial work and every goal. If a quick
+prepared change. Use it for substantial work and every goal. An investigation
+with several distinct checks counts as substantial work. If a quick
 request grows or hits a confirmed blocker or decision that needs the user,
 opt in at that point. For tracked work, send the first checklist before
 using tools or looking up pause policies. Start with the steps you know. The
@@ -256,8 +257,11 @@ showing, it tells you whether other steps are continuing.
 - **The demo opens but there are no live windows.** Run
   `codex app-server daemon version` and `--doctor` in the viewer's environment.
   Run an actual multi-step task in a fresh execution-mode Codex session.
-  A quick task and Plan Mode should have no window. Check the viewer log
-  under `$XDG_RUNTIME_DIR/agent-progress` when diagnosing terminal startup.
+  A quick task and Plan Mode should have no window. Run `--doctor` from the
+  project directory to distinguish a missing or rejected checklist from a
+  session discovery problem. On Linux it also reports the viewer lock and
+  log path. One live viewer owns each profile, whether started manually or
+  from the terminal.
 - **The daemon runs but belongs to another profile.** Compare the Codex home
   printed by `--doctor` with the one used to start Codex. Set the same
   `CODEX_HOME` on both sides. `--sessions PATH` narrows which log directory the

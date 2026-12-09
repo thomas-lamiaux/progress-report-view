@@ -66,7 +66,7 @@ def ensure_viewer(provider, directory):
     with (directory / 'viewer.lock').open('a') as lock:
         if not try_lock(lock, fcntl.LOCK_EX):
             return
-        with (directory / 'viewer.log').open('w') as output:
+        with (directory / 'viewer.log').open('a') as output:
             subprocess.Popen(
                 [sys.executable, str(PROJECT / 'codex-progress'), '--provider', provider,
                  '--terminal-runtime', str(directory), '--viewer-lock', str(lock.fileno())],

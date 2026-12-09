@@ -5,7 +5,8 @@ Task progress checklist and automatic dashboard check-ins.
 
 At the start of each execution job, decide whether to use progress tracking.
 Skip it for a straightforward quick request such as committing an already
-prepared change. Use it for substantial work and every goal. If a quick
+prepared change. Use it for substantial work and every goal. An investigation
+with several distinct checks counts as substantial work. If a quick
 request grows or hits a confirmed blocker or decision that needs the user,
 opt in at that point. For tracked work, send the first checklist before
 using tools or looking up pause policies. Start with the steps you know. The

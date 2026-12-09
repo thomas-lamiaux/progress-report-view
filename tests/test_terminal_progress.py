@@ -4,9 +4,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from progress_viewer.claude_progress import ClaudeRollout, ClaudeSession, sessions
-from progress_viewer.terminal import interactive, options_for_claude
+from progress_viewer.terminal import ensure_viewer, interactive, options_for_claude, try_lock
 from test_progress import report
 
 
@@ -17,6 +18,21 @@ def write_records(path, records):
 
 
 class TerminalProgressTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'requires terminal file locks')
+    def test_terminal_launch_respects_existing_profile_lock_and_keeps_log(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as directory, patch('progress_viewer.terminal.subprocess.Popen') as spawn:
+            root = Path(directory)
+            log = root / 'viewer.log'
+            log.write_text('previous startup\n')
+            with (root / 'viewer.lock').open('a') as lock:
+                self.assertTrue(try_lock(lock, fcntl.LOCK_EX))
+                ensure_viewer('codex', root)
+                spawn.assert_not_called()
+            ensure_viewer('codex', root)
+            spawn.assert_called_once()
+            self.assertEqual(log.read_text(), 'previous startup\n')
+
     def test_launcher_selects_only_local_interactive_commands(self):
         for provider, arguments in (
             ('codex', ['exec', 'run']), ('codex', ['-C', 'directory', 'doctor']),

@@ -1,7 +1,7 @@
 """Table-only GTK windows for local Codex sessions."""
 import threading
+import logging
 import os
-import sys
 import time
 import uuid
 from dataclasses import dataclass, replace
@@ -413,7 +413,7 @@ class ProgressWindow(Gtk.Application):
         self.provider = getattr(args, 'provider', 'codex')
         self.runtime = getattr(args, 'terminal_runtime', None)
         self.viewer_lock = getattr(args, 'viewer_lock', None)
-        if self.runtime:
+        if self.runtime or getattr(args, 'profile_lock', False):
             self.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
         self.discovery_error = None
         self.sessions_dir = args.sessions.resolve()
@@ -423,6 +423,9 @@ class ProgressWindow(Gtk.Application):
         self.checkout_updates = SimpleQueue()
         self.monitor_started = time.time()
         self.rollouts = {}
+        self.replays = set()
+        self.log_errors = {}
+        self.report_rejections = {}
         self.claude_session_logs = {}
         self.dismissed = {}
         self.retry_after = {}
@@ -441,6 +444,7 @@ class ProgressWindow(Gtk.Application):
                 window.set_visible(True)
             return
         self.started = True
+        logging.info('Viewer activated (%s)', self.provider)
         css = Gtk.CssProvider()
         css.load_from_data(TABLE_CSS)
         Gtk.StyleContext.add_provider_for_display(
@@ -632,7 +636,7 @@ class ProgressWindow(Gtk.Application):
             return False
         if threads is None:
             if error and self.discovery_error is None:
-                print(f'Waiting for local Codex daemon: {error}', file=sys.stderr)
+                logging.warning('Waiting for local Codex daemon: %s', error)
             self.discovery_error = error
             return False
         self.discovery_error = None
@@ -648,11 +652,6 @@ class ProgressWindow(Gtk.Application):
             sessions[session.id] = session
             if session.goal is not None or session.goal_status == 'none':
                 self.rollouts[session.id].set_goal(session.goal)
-            history = self.read(session.id)
-            observed = time.time()
-            history.clock.wait('daemon', session.waiting, observed)
-            if history.job_is_goal and session.goal_status not in {None, 'none'}:
-                history.clock.wait('goal', session.goal_status != 'active', observed)
         self.remember_sessions(sessions)
         return False
 
@@ -669,18 +668,67 @@ class ProgressWindow(Gtk.Application):
         self.checkout_runs.pop(session_id, None)
         return False
 
-    def read(self, session_id):
+    def read(self, session_id, *, allow_replay=True):
+        rollout = self.rollouts[session_id]
         try:
-            return self.rollouts[session_id].read()
-        except OSError:
-            return self.rollouts[session_id].history
+            history = rollout.read(incremental_only=True) if isinstance(rollout, Rollout) else rollout.read()
+        except OSError as exc:
+            self.log_read_error(session_id, exc)
+            return None
+        self.log_errors.pop(session_id, None)
+        if history is None and allow_replay and session_id not in self.replays:
+            self.replays.add(session_id)
+            snapshot = rollout.goal_snapshot
+
+            def replay():
+                fresh = Rollout(rollout.path, rollout.interval)
+                fresh.set_goal(snapshot)
+                try:
+                    fresh.read()
+                except OSError as exc:
+                    GLib.idle_add(self.finish_replay, session_id, rollout, fresh, exc)
+                else:
+                    GLib.idle_add(self.finish_replay, session_id, rollout, fresh)
+
+            threading.Thread(target=replay, daemon=True).start()
+        return history
+
+    def finish_replay(self, session_id, original, fresh, error=None):
+        self.replays.discard(session_id)
+        if (self.stopping or self.rollouts.get(session_id) is not original
+                or original.goal_snapshot != fresh.goal_snapshot):
+            return False
+        if error is not None:
+            self.log_read_error(session_id, error)
+        else:
+            self.rollouts[session_id] = fresh
+            self.tick()
+        return False
+
+    def log_read_error(self, session_id, error):
+        reason = error.strerror or type(error).__name__
+        if self.log_errors.get(session_id) != reason:
+            logging.warning('Session %s: unreadable log (%s)', session_id[:8], reason)
+            self.log_errors[session_id] = reason
 
     def tick(self):
         while not self.checkout_updates.empty():
             self.checkout_captured(*self.checkout_updates.get_nowait())
         now = time.time()
         for session_id, session in list(self.sessions.items()):
-            history = self.read(session_id)
+            history = self.read(session_id, allow_replay=session.loaded)
+            if session.loaded:
+                if history is None:
+                    continue
+                history.clock.wait('daemon', session.waiting, now)
+                if history.job_is_goal and session.goal_status not in {None, 'none'}:
+                    history.clock.wait('goal', session.goal_status != 'active', now)
+            elif history is None:
+                history = self.rollouts[session_id].history
+            rejection = history.report_rejection
+            if rejection and self.report_rejections.get(session_id) != rejection:
+                self.report_rejections[session_id] = rejection
+                logging.warning('Session %s: rejected checklist (%s)', session_id[:8], rejection[1])
             terminal_thread = (not self.runtime or self.provider == 'claude'
                                or history.originator == 'codex-tui'
                                or (history.originator is None and session.source == 'cli'))
@@ -706,6 +754,8 @@ class ProgressWindow(Gtk.Application):
                     self.dismissed.pop(session_id, None)
                     self.checkout_runs.pop(session_id, None)
                     self.policy_changes.pop(session_id, None)
+                    self.log_errors.pop(session_id, None)
+                    self.report_rejections.pop(session_id, None)
                 continue
             window = self.session_windows.get(session_id)
             if window is None:

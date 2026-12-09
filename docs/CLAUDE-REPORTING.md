@@ -2,8 +2,9 @@
 
 In Plan Mode, use ordinary chat progress updates. In execution, decide at the
 start whether the dashboard helps. Skip it for a quick request such as committing
-an already prepared change. Use it for substantial work, or opt in if a quick
-task grows or hits a confirmed blocker or a decision requiring the user. Send the
+an already prepared change. Use it for substantial work, including investigations
+with several distinct checks. Opt in if a quick task grows or hits a confirmed
+blocker or a decision requiring the user. Send the
 first checklist before using tools for tracked work. One row is enough to start.
 
 Once you opt in, use a complete checklist at meaningful changes, at reasonable
