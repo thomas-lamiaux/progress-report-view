@@ -31,7 +31,10 @@ Blocked, Done, or Cancelled. Mark a Done item with `[x]`.
 
 Break complex steps into substeps. Give each substep its own checklist row
 and stable task ID, and list it directly below its parent or its preceding
-sibling. Start the title with `↳ ` for a substep or `  ↳ ` for a sub-substep
+sibling. Task IDs start with `T` and a positive integer, with an optional
+suffix that starts with a letter and can contain letters and digits.
+For example, use `T3`, `T3a`, and `T3a1`, or separate numeric IDs for each row.
+Start the title with `↳ ` for a substep or `  ↳ ` for a sub-substep
 (two spaces before the arrow). Put the spaces in the title field, after the
 separator, and keep the checklist markers aligned.
 

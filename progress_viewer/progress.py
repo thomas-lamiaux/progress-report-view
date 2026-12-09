@@ -8,8 +8,11 @@ from datetime import datetime
 STATES = {'Pending', 'In progress', 'Blocked', 'Done', 'Cancelled'}
 ASSESSMENTS = {'Normal', 'Trouble', 'Issue', 'Needs input'}
 ROW = re.compile(r'^- \[[ xX]\] (.+)$')
-TASK_ID = re.compile(r'T[1-9][0-9]*')
+TASK_ID = re.compile(r'T[1-9][0-9]*(?:[A-Za-z][A-Za-z0-9]*)?')
 CHECK = re.compile(r'Check-in: ([a-f0-9]{32})')
+CHECK_REQUEST = re.compile(
+    rf'^\[Codex Progress check-in ([a-f0-9]{{32}}): ({TASK_ID.pattern}(?:, {TASK_ID.pattern})*)\]'
+)
 POLICY_ACK = re.compile(r'^Policy applied: ([a-f0-9]{32})$', re.MULTILINE)
 PROGRESS_THRESHOLD = 5
 
@@ -236,7 +239,7 @@ class History:
                 if payload.get('phase') == 'final_answer' and self.turn_id:
                     self.final_message = message
             elif payload.get('role') == 'user' and self.turn_id:
-                marker = re.match(r'^\[Codex Progress check-in ([a-f0-9]{32}): (T[0-9]+(?:, T[0-9]+)*)\]', message)
+                marker = CHECK_REQUEST.match(message)
                 if marker and marker[1] not in self.replies:
                     self.mark_requested(marker[2].split(', '), marker[1])
 

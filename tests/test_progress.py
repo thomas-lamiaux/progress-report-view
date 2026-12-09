@@ -91,6 +91,26 @@ class HistoryTest(unittest.TestCase):
             self.history.record(message(200, report(assessment=assessment)))
             self.assertEqual(self.history.due(1200), [])
 
+    def test_subtask_ids_survive_check_in_replay(self):
+        ids = ['T3', 'T3a', 'T3a1', 'T3b', 'T4']
+        titles = ['Step 3', '↳ First substep', '  ↳ Nested substep', '↳ Second substep', 'Step 4']
+        rows = [report(title=title).splitlines()[1].replace('T1 |', f'{key} |', 1)
+                for key, title in zip(ids, titles)]
+        checklist = '\n'.join(['**Task progress**', *rows])
+        self.history.record(message(200, checklist))
+        self.assertEqual(list(self.history.tasks), ids)
+        self.assertEqual([task.title for task in self.history.tasks.values()], titles)
+        self.assertEqual(self.history.due(1100), ids)
+
+        check = 'b' * 32
+        marker = f'[Codex Progress check-in {check}: T3, T3a, T3a1] Assess'
+        self.history.record(message(1100, marker, 'user'))
+        self.assertEqual(self.history.pending, dict.fromkeys(ids[:3], check))
+        reply = checklist.replace('**Task progress**', f'**Task progress**\nCheck-in: {check}')
+        self.history.record(message(1101, reply))
+        self.assertEqual(self.history.pending, {})
+        self.assertEqual(self.history.due(1101), ids[3:])
+
     def test_issue_freezes_clock_only_during_whole_session_wait(self):
         issue = report(assessment='Issue', status='Blocked')
         independent = '\n- [ ] T2 | Verify fixture | In progress | 35% | 0 | Normal | — | — | Running tests'
