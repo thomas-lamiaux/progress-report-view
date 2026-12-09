@@ -8,7 +8,7 @@ Skip it for a straightforward quick request such as committing an already
 prepared change. Use it for substantial work and every goal. If a quick
 request grows or hits a confirmed blocker or decision that needs the user,
 opt in at that point. For tracked work, send the first checklist before
-using tools or looking up pause policies. One row is enough to start. The
+using tools or looking up pause policies. Start with the steps you know. The
 desktop viewer starts with the terminal client.
 
 For tracked jobs, include a complete Markdown checklist in each progress
@@ -21,31 +21,34 @@ continuations. Keep the task IDs and verified milestones for the same
 work across turns. Include the final state of each task at goal wrap-up.
 
 **Task progress**
-- [ ] T1 | Inspect build logs | In progress | 40% | 1 | Normal | Config audit (On it) | Reproduced the failure with the legacy config | Checking the default values
-- [ ] T2 | Verify the fix | Pending | 0% | 0 | Normal | — | — | Waiting for the fix
+- [x] T1 | Change X | Done | 100% | 1 | Normal | — | Updated the definition of X | Complete
+- [ ] T2 | Fix dependencies | In progress | 25% | 1 | Normal | — | Found the affected callers | Updating callers
+- [ ] T2a | ↳ Update library callers | In progress | 25% | 1 | Normal | — | Identified the two calling conventions | Migrating direct calls
+- [ ] T2a1 |   ↳ Migrate direct calls | In progress | 20% | 0 | Normal | — | — | Updating the argument order
+- [ ] T2a2 |   ↳ Migrate callback adapters | Pending | 0% | 0 | Normal | — | — | Waiting to update adapter signatures
+- [ ] T2b | ↳ Update downstream integrations | Pending | 0% | 0 | Normal | — | — | Waiting for the library changes
+- [ ] T2c | ↳ Verify regressions | Pending | 0% | 0 | Normal | — | — | Waiting for the migrations
+- [ ] T3 | Commit | Pending | 0% | 0 | Normal | — | — | Waiting for verification
 
 The fields are ID, title, status, estimated percent complete, milestone number,
-assessment, assignees, last verified milestone, and current work. Keep each task on one line and
-reserve ` | ` for field separators. Status is Pending, In progress,
-Blocked, Done, or Cancelled. Mark a Done item with `[x]`.
+assessment, assignees, last verified milestone, and current work. Keep each
+task on one line and reserve ` | ` for field separators. Status is Pending,
+In progress, Blocked, Done, or Cancelled. Mark a Done item with `[x]`.
 
-Break complex steps into substeps. Give each substep its own checklist row
-and stable task ID, and list it directly below its parent or its preceding
-sibling. Task IDs start with `T` and a positive integer, with an optional
-suffix that starts with a letter and can contain letters and digits.
-For example, use `T3`, `T3a`, and `T3a1`, or separate numeric IDs for each row.
-Start the title with `↳ ` for a substep or `  ↳ ` for a sub-substep
-(two spaces before the arrow). Put the spaces in the title field, after the
-separator, and keep the checklist markers aligned.
+Give a broad step substeps when it has distinct pieces whose progress,
+verification, or blockers are worth tracking separately. For dependency fixes,
+group related work by caller group, integration, or verification effort.
+Include known substeps in the first report. If the groups become clear during
+inspection, add them in the next report and retain the parent ID. Use the same
+test for sub-substeps. Keep quick edits, small groups of related fixes, and
+routine commits on a single row. Put useful detail in Current work.
 
-```text
-Step 1
-↳ Substep 1
-  ↳ Sub-substep 1
-  ↳ Sub-substep 2
-↳ Substep 2
-Step 2
-```
+Give each substep its own checklist row and stable task ID. List it directly
+below its parent or its preceding sibling. Task IDs start with `T` and a
+positive integer, with an optional suffix that starts with a letter and can
+contain letters and digits. Start a substep title with `↳` followed by a space.
+For a sub-substep, put two spaces before the arrow in the title field, in
+addition to the separator's trailing space. Keep the checklist markers aligned.
 
 Estimate the percent complete from confirmed work and remaining steps. Use
 whole percentages, 0% for Pending and 100% only for Done. Keep the reported
