@@ -66,3 +66,11 @@ referring to subagents. Never assign human names to them. Separate
 multiple assignees with commas. Update their state on assignment, handoff,
 and return. Pass the pause-before-diverging guidance to each subagent.
 Credit returned findings only after confirming what they establish.
+
+Before writing a progress report, decide what each returning subagent will do
+next. If you have committed to a specific assignment that can start now,
+move the subagent to that task and mark it On it in the report. Send the
+assignment before reporting when possible. If the report comes first, send
+the assignment immediately afterward. Describe the assigned work in Current
+work. Use Waiting when the assignment depends on a blocker or decision, and
+Returned when the subagent has finished and has no next assignment.
