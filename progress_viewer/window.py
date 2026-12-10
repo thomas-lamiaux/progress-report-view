@@ -33,12 +33,10 @@ TABLE_CSS = b"""
     background: #593b4f; min-height: 2px;
 }
 .progress-terminal .progress-changed { color: #f38ba8; }
-.progress-banner { background: #380c2a; color: #ffffff; padding: 6px 12px; }
-.progress-banner label { font-family: monospace; }
-.progress-banner .result-title { font-size: 20px; font-weight: bold; color: #f9c74f; }
 .progress-completed { background: #0a6935; color: #ffffff; }
+.progress-stopped { background: #704600; color: #ffffff; }
 .progress-attention { background: #8b1e2d; color: #ffffff; }
-.progress-completed label, .progress-attention label {
+.progress-completed label, .progress-stopped label, .progress-attention label {
     font-family: monospace; font-size: 20px; font-weight: bold;
 }
 """
@@ -111,17 +109,6 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.rows.add_css_class('progress-terminal')
         self.table_scroll.set_child(self.rows)
-        overlay = Gtk.Overlay(child=self.table_scroll)
-        self.banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
-                              halign=Gtk.Align.FILL, valign=Gtk.Align.START, visible=False)
-        self.banner.add_css_class('progress-banner')
-        self.result_title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        self.result_title.add_css_class('result-title')
-        self.result_summary = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-        self.banner.append(self.result_title)
-        self.banner.append(self.result_summary)
-        overlay.add_overlay(self.banner)
-        overlay.set_measure_overlay(self.banner, False)
         self.status_grid = Gtk.Grid(column_spacing=16, column_homogeneous=True)
         self.status_grid.add_css_class('status-grid')
         status_fields = []
@@ -134,10 +121,10 @@ class SessionWindow(Gtk.ApplicationWindow):
         self.status_time.set_xalign(0.5)
         self.rows.append(self.status_grid)
         self.views = Gtk.Stack()
-        self.views.add_named(overlay, 'table')
-        completed, labels = self.create_result_view('progress-completed', (1, 2, 1))
-        self.completion_title, self.completion_summary, self.completion_details = labels
-        self.views.add_named(completed, 'completed')
+        self.views.add_named(self.table_scroll, 'table')
+        self.result_view, labels = self.create_result_view('progress-completed', (1, 2, 1))
+        self.result_title, self.result_summary, self.result_details = labels
+        self.views.add_named(self.result_view, 'result')
         attention, labels = self.create_result_view('progress-attention', (2, 3, 1))
         self.attention_title, self.attention_summary, self.attention_count = labels
         self.views.add_named(attention, 'attention')
@@ -230,22 +217,28 @@ class SessionWindow(Gtk.ApplicationWindow):
         scroll.set_child(page)
         return scroll, labels
 
-    def show_completed(self, summary, elapsed, stats):
+    def show_result(self, successful, summary, elapsed, stats, stop_reason):
         name = self.get_title().partition(' - ')[2] or self.get_title()
-        title = f'✔ {name} is done'
-        self.completion_title.set_text(title)
-        self.completion_title.set_tooltip_text(title)
-        self.completion_summary.set_text(' '.join(summary.split()))
-        self.completion_summary.set_tooltip_text(summary or None)
-        self.completion_summary.set_visible(bool(summary))
+        title = f'✔ {name} is done' if successful else 'Stopped'
+        self.result_view.remove_css_class('progress-stopped' if successful else 'progress-completed')
+        self.result_view.add_css_class('progress-completed' if successful else 'progress-stopped')
+        self.result_title.set_text(title)
+        self.result_title.set_tooltip_text(title)
+        summary_text = ' '.join(summary.split())
+        if stop_reason:
+            summary_text = '\n'.join(filter(None, (stop_reason, summary_text)))
+        self.result_summary.set_lines(2 if successful else 3)
+        self.result_summary.set_text(summary_text)
+        self.result_summary.set_tooltip_text(summary_text or None)
+        self.result_summary.set_visible(bool(summary_text))
         details = f'{elapsed}min execution'
         if stats is not None:
             details += f' · {stats.text()}'
-        self.completion_details.set_text(details)
+        self.result_details.set_text(details)
         tooltip = f'{details}\nCheckout changes observed during the job' if stats is not None else details
-        self.completion_details.set_tooltip_text(tooltip)
+        self.result_details.set_tooltip_text(tooltip)
         self.elapsed_minutes = elapsed
-        self.views.set_visible_child_name('completed')
+        self.views.set_visible_child_name('result')
 
     def show_attention(self, tasks, status):
         task = tasks[0]
@@ -268,22 +261,22 @@ class SessionWindow(Gtk.ApplicationWindow):
         baseline = history.baseline(result[0] if result else now)
         attention = history.attention_tasks()
         current_heading = history.current_heading(result[0] if result else now)
+        show_result = result is not None and (result[1] or not attention)
+        stop_reason = history.stop_reason() if result and not result[1] else None
         signature = (history.tasks, baseline, history.pending.copy(), error, result,
-                     self.get_title(), stats, attention)
+                     self.get_title(), stats, attention, stop_reason)
+        if show_result:
+            if self.last_render != signature or elapsed != self.elapsed_minutes:
+                self.show_result(result[1], result[2], elapsed, stats if result[1] else None,
+                                 stop_reason)
+            self.last_render = signature
+            return
         if self.last_render == signature:
-            if result and result[1]:
-                if elapsed != self.elapsed_minutes:
-                    self.show_completed(result[2], elapsed, stats)
-            elif not attention:
+            if not attention:
                 self.update_table_labels(elapsed, current_heading, weekly_usage, history.model_label)
             return
         self.last_render = signature
-        if result and result[1]:
-            self.banner.set_visible(False)
-            self.show_completed(result[2], elapsed, stats)
-            return
         if attention:
-            self.banner.set_visible(False)
             if any(task.active for task in history.tasks.values()):
                 status = 'Other steps continuing'
             elif any(task.status == 'In progress' for task in history.tasks.values()):
@@ -293,16 +286,6 @@ class SessionWindow(Gtk.ApplicationWindow):
             self.show_attention(attention, status)
             return
         self.views.set_visible_child_name('table')
-        self.banner.set_visible(result is not None)
-        if result:
-            summary = result[2]
-            self.result_title.set_text('Stopped')
-            self.result_summary.set_text(summary)
-            self.result_summary.set_visible(bool(summary))
-            self.result_summary.set_tooltip_text(summary or None)
-            self.rows.set_margin_top(self.banner.measure(Gtk.Orientation.VERTICAL, -1)[1])
-        else:
-            self.rows.set_margin_top(0)
         table = Gtk.Grid(column_spacing=10, row_spacing=7, margin_top=8, margin_bottom=8,
                          margin_start=6, margin_end=6)
         for col, header in enumerate(('Task', '-15min', current_heading, 'Agents', 'Current work')):

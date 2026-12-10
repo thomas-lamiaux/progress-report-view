@@ -317,7 +317,7 @@ class History:
         elif kind in {'task_complete', 'turn_aborted', 'task_failed'} and turn_id == self.turn_id:
             self.clock.finish(timestamp)
             if not self.plan_mode:
-                self.turn_end = (timestamp, kind == 'task_complete')
+                self.turn_end = (timestamp, kind)
                 final = payload.get('last_agent_message')
                 if isinstance(final, str) and not self.final_message:
                     self.final_message = final
@@ -341,7 +341,8 @@ class History:
         """Return the end time, success flag and summary for the current job."""
         if self.plan_mode or self.turn_id or self.turn_end is None or not self.tasks:
             return None
-        ended, successful = self.turn_end
+        ended, ending = self.turn_end
+        successful = ending == 'task_complete'
         if self.last_report is None or self.last_report < self.job_started:
             return None
         if self.job_is_goal:
@@ -355,16 +356,35 @@ class History:
                                   for task in self.tasks.values()))
         successful = successful and all(task.assessment not in {'Issue', 'Needs input'}
                                         for task in self.tasks.values())
-        summary = ''
-        if successful:
-            lines = (line.strip() for line in
-                     self.final_message.split('**Task progress**', 1)[0].splitlines())
-            summary = '\n'.join([line for line in lines
-                                 if line and not line.startswith(('#', '```', '|'))][:2])
-            if not summary:
-                summary = next((task.evidence for task in reversed(self.tasks.values())
-                                if task.status == 'Done' and task.evidence not in {'', '—'}), '')
+        lines = (line.strip() for line in
+                 self.final_message.split('**Task progress**', 1)[0].splitlines())
+        summary = '\n'.join([line for line in lines
+                             if line and not line.startswith(('#', '```', '|'))][:2])
+        if not summary and not successful:
+            tasks = self.tasks.values()
+            task = next((task for task in tasks if task.assessment == 'Trouble'
+                         or task.status == 'Blocked'), None)
+            if task is None:
+                task = next((task for task in tasks if task.status == 'In progress'), None)
+            if task is None:
+                task = next((task for task in tasks if task.status == 'Pending'), None)
+            if task is not None:
+                summary = f'{task.title.strip()} · {task.work}'
+        if not summary:
+            summary = next((task.evidence for task in reversed(self.tasks.values())
+                            if task.status == 'Done' and task.evidence not in {'', '—'}), '')
         return ended, successful, summary
+
+    def stop_reason(self):
+        if self.job_is_goal and self.goal_status == 'paused':
+            return 'Goal paused'
+        if self.turn_end is not None:
+            ending = self.turn_end[1]
+            if ending == 'turn_aborted':
+                return 'Run interrupted'
+            if ending == 'task_failed':
+                return 'Run failed'
+        return 'Work remains unfinished'
 
     def record_report(self, timestamp, message):
         parsed, rejection = report_details(message)

@@ -243,11 +243,19 @@ class HistoryTest(unittest.TestCase):
 
     def test_incomplete_and_interrupted_jobs_never_show_done(self):
         self.history.record(event(150, {'type': 'task_complete', 'turn_id': 'turn'}))
-        self.assertEqual(self.history.result(), (150, False, ''))
+        self.assertEqual(self.history.result(), (150, False, 'Test · Working'))
+        self.assertEqual(self.history.stop_reason(), 'Work remains unfinished')
         self.history.record(event(160, {'type': 'task_started', 'turn_id': 'next'}))
         self.history.record(message(170, report(1, status='Done', percent=100)))
         self.history.record(event(180, {'type': 'turn_aborted', 'turn_id': 'next'}))
-        self.assertEqual(self.history.result(), (180, False, ''))
+        self.assertEqual(self.history.result(), (180, False, 'Confirmed result'))
+        self.assertEqual(self.history.stop_reason(), 'Run interrupted')
+
+    def test_failed_result_uses_final_explanation(self):
+        self.history.record(event(150, {'type': 'task_failed', 'turn_id': 'turn',
+                                        'last_agent_message': 'The test runner exited unexpectedly.'}))
+        self.assertEqual(self.history.result(), (150, False, 'The test runner exited unexpectedly.'))
+        self.assertEqual(self.history.stop_reason(), 'Run failed')
 
     def test_goal_result_waits_for_explicit_completion(self):
         self.history.record(event(120, {'type': 'thread_goal_updated',
@@ -257,7 +265,9 @@ class HistoryTest(unittest.TestCase):
         self.history.record(event(140, {'type': 'task_complete', 'turn_id': 'turn'}))
         self.assertIsNone(self.history.result('active'))
         self.assertEqual(self.history.result('complete'), (140, True, 'Confirmed result'))
-        self.assertEqual(self.history.result('paused'), (140, False, ''))
+        self.assertEqual(self.history.result('paused'), (140, False, 'Confirmed result'))
+        self.history.goal_status = 'paused'
+        self.assertEqual(self.history.stop_reason(), 'Goal paused')
 
     def test_execution_clock_subtracts_overlapping_waits_and_freezes(self):
         history = self.history
