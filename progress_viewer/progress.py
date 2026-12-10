@@ -35,7 +35,7 @@ class Task:
 
     @property
     def subagents_on_it(self):
-        return sum(agent.strip().endswith('(On it)') for agent in self.agents.split(','))
+        return sum(agent.strip().endswith(('(On it)', ' On it')) for agent in self.agents.split(','))
 
     @property
     def progress_text(self):

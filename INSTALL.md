@@ -225,11 +225,13 @@ Credit returned findings only after confirming what they establish.
 
 Before writing a progress report, decide what each returning subagent will do
 next. If you have committed to a specific assignment that can start now,
-move the subagent to that task and mark it On it in the report. Send the
-assignment before reporting when possible. If the report comes first, send
-the assignment immediately afterward. Describe the assigned work in Current
-work. Use Waiting when the assignment depends on a blocker or decision, and
-Returned when the subagent has finished and has no next assignment.
+move the subagent to that task and list it as `Config audit (On it)` in
+Assignees, using its own task label. Send the assignment before reporting
+when possible. If the report comes first, send the assignment immediately
+afterward. Describe the assigned work in Current work. Use
+`Config audit (Waiting)` when the assignment depends on a blocker or
+decision, and `Config audit (Returned)` when the subagent has finished and
+has no next assignment.
 
 When the viewer sends a Codex Progress check-in, assess the listed work at
 the next available step. The viewer asks every 15 minutes without counted

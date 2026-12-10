@@ -406,6 +406,15 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(self.history.tasks['T1'].agents, 'Agent (Returned)')
         self.assertEqual(self.history.due(1010), ['T1'])
 
+    def test_agent_count_accepts_active_assignments_with_or_without_parentheses(self):
+        roster = 'Config audit On it, Fixture audit (On it), CI audit Waiting, Package audit (Returned)'
+        self.history.record(message(200, report().replace('Agent (On it)', roster)))
+        self.assertEqual(self.history.tasks['T1'].subagents_on_it, 2)
+
+        updated = roster.replace('Config audit On it', 'Config audit Returned')
+        self.history.record(message(210, report().replace('Agent (On it)', updated)))
+        self.assertEqual(self.history.tasks['T1'].subagents_on_it, 1)
+
     def test_partial_and_malformed_entries(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'rollout.jsonl'
