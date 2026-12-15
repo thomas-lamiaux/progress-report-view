@@ -19,7 +19,8 @@ a task is renamed. Use a new ID for unrelated work.
 
 During goal execution, use the same reporting format across automatic
 continuations. Keep the task IDs and verified milestones for the same
-work across turns. Include the final state of each task at goal wrap-up.
+work across turns. At goal wrap-up, include the final state of the rows
+called for by the substep rules below.
 
 **Task progress**
 - [x] T1 | Change X | Done | 100% | 1 | Normal | — | Updated the definition of X | Complete
@@ -39,10 +40,19 @@ In progress, Blocked, Done, or Cancelled. Mark a Done item with `[x]`.
 Give a broad step substeps when it has distinct pieces whose progress,
 verification, or blockers are worth tracking separately. For dependency fixes,
 group related work by caller group, integration, or verification effort.
-Include known substeps in the first report. If the groups become clear during
-inspection, add them in the next report and retain the parent ID. Use the same
-test for sub-substeps. Keep quick edits, small groups of related fixes, and
-routine commits on a single row. Put useful detail in Current work.
+Keep each Pending task or subtask on one row. Introduce its direct substeps
+in the first report after it starts, or when those substeps become clear.
+A started task may list Pending substeps, each on one row until it starts.
+Keep relevant substeps visible if their parent is blocked after starting.
+
+When a task or subtask becomes Done, keep its Done row with the completion
+evidence and omit every descendant in that same report. A Done subtask stays
+visible while its parent remains open. If a branch reopens, reuse the IDs of
+any substeps you restore. Apply these rules to every checklist, including
+check-ins and wrap-up.
+
+Keep quick edits, small groups of related fixes, and routine commits on a
+single row. Put useful detail in Current work.
 
 Give each substep its own checklist row and stable task ID. List it directly
 below its parent or its preceding sibling. Task IDs start with `T` and a
