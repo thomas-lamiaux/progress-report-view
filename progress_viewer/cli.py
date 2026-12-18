@@ -100,13 +100,13 @@ def doctor(sessions):
 
 
 def session_report_status(history):
-    if history.plan_mode:
-        return 'Plan Mode'
+    prefix = 'Plan Mode, ' if history.plan_mode else ''
+    history = history.report_view
     if history.report_rejection:
-        return f'latest checklist rejected ({history.report_rejection[1]})'
+        return f'{prefix}latest checklist rejected ({history.report_rejection[1]})'
     if not history.tracked:
-        return 'no valid checklist for the current job'
-    return f'valid checklist ({len(history.tasks)} rows)'
+        return f'{prefix}no valid checklist for the current job'
+    return f'{prefix}valid checklist ({len(history.tasks)} rows)'
 
 
 def main():

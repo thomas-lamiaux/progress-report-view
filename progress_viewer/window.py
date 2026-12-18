@@ -273,7 +273,8 @@ class SessionWindow(Gtk.ApplicationWindow):
             return
         if self.last_render == signature:
             if not attention:
-                self.update_table_labels(elapsed, current_heading, weekly_usage, history.model_label)
+                self.update_table_labels(elapsed, current_heading, weekly_usage,
+                                         history.display_model_label)
             return
         self.last_render = signature
         if attention:
@@ -295,7 +296,7 @@ class SessionWindow(Gtk.ApplicationWindow):
             if col == 2:
                 self.current_heading = label
         self.rendered_table_labels = None
-        self.update_table_labels(elapsed, current_heading, weekly_usage, history.model_label)
+        self.update_table_labels(elapsed, current_heading, weekly_usage, history.display_model_label)
         for row, task in enumerate(history.tasks.values(), 1):
             earlier = baseline.get(task.id)
             advanced = task.advanced_since(earlier)
@@ -646,9 +647,11 @@ class ProgressWindow(Gtk.Application):
         self.tick()
 
     def dismiss(self, _window, session_id):
-        self.dismissed[session_id] = self.rollouts[session_id].history.job_started
+        history = self.rollouts[session_id].history
+        self.dismissed[session_id] = history.report_view.job_started
         self.session_windows.pop(session_id, None)
-        self.checkout_runs.pop(session_id, None)
+        if not history.plan_mode:
+            self.checkout_runs.pop(session_id, None)
         return False
 
     def read(self, session_id, *, allow_replay=True):
@@ -708,7 +711,8 @@ class ProgressWindow(Gtk.Application):
                     history.clock.wait('goal', session.goal_status != 'active', now)
             elif history is None:
                 history = self.rollouts[session_id].history
-            rejection = history.report_rejection
+            report_view = history.report_view
+            rejection = report_view.report_rejection
             if rejection and self.report_rejections.get(session_id) != rejection:
                 self.report_rejections[session_id] = rejection
                 logging.warning('Session %s: rejected checklist (%s)', session_id[:8], rejection[1])
@@ -723,11 +727,15 @@ class ProgressWindow(Gtk.Application):
             window = self.session_windows.get(session_id)
             result = result if result and (window or result[0] >= self.monitor_started) else None
             active = session.loaded and (session.active or history.turn_id or active_goal)
-            visible = terminal_thread and history.tracked and (
-                active or attention_needed or result and (session.loaded or not self.runtime))
+            if history.plan_mode:
+                visible = (terminal_thread and session.loaded and report_view.tracked
+                           and (active or window or report_view.last_report >= self.monitor_started))
+            else:
+                visible = terminal_thread and history.tracked and (
+                    active or attention_needed or result and (session.loaded or not self.runtime))
             stats = self.checkout_stats(session, history, result) if (
                 terminal_thread and session.loaded and not history.plan_mode) else None
-            if not visible or self.dismissed.get(session_id) == history.job_started:
+            if not visible or self.dismissed.get(session_id) == report_view.job_started:
                 window = self.session_windows.pop(session_id, None)
                 if window:
                     window.destroy()
@@ -789,12 +797,15 @@ class ProgressWindow(Gtk.Application):
                 run.before = data
 
     def render(self, session_id, history, now, result, stats):
-        if self.provider == 'codex' and not self.args.read_only:
+        if self.provider == 'codex' and not self.args.read_only and not history.plan_mode:
             if not self.deliver_policy(session_id, history, now) and not result:
                 self.check_due(session_id, history, now)
-        error = None if result else self.errors.get((session_id, history.turn_id))
+        error = None if result or history.plan_mode else self.errors.get((session_id, history.turn_id))
+        report_view = history.report_view
+        if report_view is not history:
+            report_view.model_label = history.display_model_label
         self.session_windows[session_id].render(
-            history, now, error, result, stats, weekly_usage=self.weekly_usage)
+            report_view, now, error, result, stats, weekly_usage=self.weekly_usage)
 
     def deliver_policy(self, session_id, history, now):
         change = self.policy_changes.get(session_id)

@@ -158,21 +158,23 @@ class ClaudeRollout:
             history.record_turn('task_started', {'turn_id': turn,
                                 'collaboration_mode_kind': event.get('permission_mode')}, timestamp)
         elif name == 'PostToolUse' and history.turn_id:
-            history.plan_mode = event.get('tool_name') == 'EnterPlanMode'
-            if history.plan_mode:
+            if event.get('tool_name') == 'EnterPlanMode':
+                history.start_planning(timestamp)
+            else:
+                history.plan_mode = False
+                history.planning = None
                 history.tasks = {}
                 history.snapshots.clear()
                 history.last_report = None
-                history.clock.finish(timestamp)
-            else:
+                history.report_rejection = None
                 history.job_started = timestamp
                 history.clock.start(timestamp)
         elif history.turn_id and timestamp >= history.job_started:
-            if name == 'assistant' and not history.plan_mode:
+            if name == 'assistant':
                 history.record_report(timestamp, event['text'])
             elif name in ('Stop', 'StopFailure'):
                 summary = event.get('last_assistant_message', '')
-                if not history.plan_mode and summary:
+                if summary:
                     history.record_report(timestamp, summary)
                 history.record_turn('task_complete' if name == 'Stop' else 'task_failed',
                                     {'turn_id': history.turn_id, 'last_agent_message': summary},

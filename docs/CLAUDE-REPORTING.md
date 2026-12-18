@@ -1,7 +1,12 @@
 ## Task progress window
 
-In Plan Mode, use ordinary chat progress updates. In execution, decide at the
-start whether the dashboard helps. Skip it for a quick request such as committing
+In Plan Mode, use ordinary chat updates by default. If the user asks for
+viewer updates, in the initial request or later, use the standard Task
+progress checklist through the rest of that planning task or until they ask
+you to stop.
+
+In execution, decide at the start whether the dashboard helps.
+Skip it for a quick request such as committing
 an already prepared change. Use it for substantial work, including investigations
 with several distinct checks. Opt in if a quick task grows or hits a confirmed
 blocker or a decision requiring the user. Send the

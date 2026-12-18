@@ -53,6 +53,82 @@ class HistoryTest(unittest.TestCase):
                                         'effort': 'high'}, 'turn_context'))
         self.assertEqual(self.history.model_label, 'Astra High')
 
+    def test_rollout_refreshes_model_selection_without_a_new_report(self):
+        def context(timestamp, turn_id, model, effort):
+            return event(timestamp, {'turn_id': turn_id, 'model': model, 'effort': effort},
+                         'turn_context')
+
+        def selection(timestamp, model, effort):
+            return event(timestamp, {'type': 'thread_settings_applied',
+                                     'thread_settings': {'model': model,
+                                                         'reasoning_effort': effort}})
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.jsonl'
+            rollout = Rollout(path)
+
+            def append(*events):
+                with path.open('a', encoding='utf-8') as log:
+                    for entry in events:
+                        log.write(json.dumps(entry) + '\n')
+                return rollout.read()
+
+            history = append(event(100, {'type': 'task_started', 'turn_id': 'turn'}),
+                             context(101, 'turn', 'gpt-6.2-sol', 'medium'),
+                             message(110, report(percent=40)))
+            self.assertEqual(history.display_model_label, 'Sol 6.2 Medium')
+            self.assertEqual(append(selection(120, 'gpt-6-astra', 'high')).display_model_label,
+                             'Astra High (next turn)')
+            self.assertEqual(append(selection(130, 'gpt-6-astra', 'xhigh')).display_model_label,
+                             'Astra Extra High (next turn)')
+            self.assertEqual(append(selection(140, 'gpt-6-astra', [])).display_model_label,
+                             'Astra Extra High (next turn)')
+            self.assertEqual(history.model_label, 'Sol 6.2 Medium')
+            self.assertEqual(history.last_report, 110)
+            self.assertEqual(history.tasks['T1'].percent, 40)
+
+            history = append(event(150, {'type': 'task_complete', 'turn_id': 'turn'}),
+                             event(160, {'type': 'task_started', 'turn_id': 'next',
+                                         'turn_attribution': {'turn_trigger': 'goal'}}))
+            self.assertEqual(history.display_model_label, 'Astra Extra High')
+            history = append(context(161, 'next', 'gpt-6-astra', 'xhigh'))
+            self.assertEqual(history.display_model_label, 'Astra Extra High')
+            self.assertEqual(history.last_report, 110)
+            self.assertEqual(history.tasks['T1'].percent, 40)
+
+    def test_fast_selection_refreshes_without_a_new_report(self):
+        history = self.history
+        context = {'model': 'gpt-6.2-sol', 'effort': 'medium'}
+
+        def select(timestamp, tier):
+            history.record(event(timestamp, {'type': 'thread_settings_applied',
+                                             'thread_settings': {'model': 'gpt-6.2-sol',
+                                                                 'reasoning_effort': 'medium',
+                                                                 'service_tier': tier}}))
+
+        history.record(event(120, context, 'turn_context'))
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium')
+        select(121, 'default')
+        select(130, 'priority')
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium · Fast (next turn)')
+
+        history.record(event(140, {'type': 'task_complete', 'turn_id': 'turn'}))
+        history.record(event(150, {'type': 'task_started', 'turn_id': 'next'}))
+        history.record(event(151, context, 'turn_context'))
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium · Fast')
+        select(160, 'fast')
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium · Fast')
+        select(165, None)
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium (next turn)')
+        self.assertIsNone(history.last_report)
+
+        history.record(event(170, {'type': 'task_complete', 'turn_id': 'next'}))
+        history.record(event(180, {'type': 'task_started', 'turn_id': 'final'}))
+        history.record(event(181, {**context, 'service_tier': 'priority'}, 'turn_context'))
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium · Fast')
+        history.record(event(182, {**context, 'service_tier': 'default'}, 'turn_context'))
+        self.assertEqual(history.display_model_label, 'Sol 6.2 Medium')
+
     def test_cutoff_and_renamed_task(self):
         self.history.record(message(150, report(percent=40)))
         self.history.record(message(200, report(1, title='Renamed', percent=45)))
@@ -199,18 +275,32 @@ class HistoryTest(unittest.TestCase):
         self.history.record(message(1501, question + authorized))
         self.assertEqual(self.history.due(2401), ['T2'])
 
-    def test_plan_turn_ignores_reports_and_check_ins(self):
+    def test_plan_turn_accepts_requested_reports_without_check_ins(self):
         self.history.record(event(120, {'type': 'task_complete', 'turn_id': 'turn'}))
         self.history.record(event(200, {'type': 'task_started', 'turn_id': 'planning',
                                         'collaboration_mode_kind': 'plan'}))
-        self.history.record(message(210, report(1, title='Planning')))
+        self.history.record(message(205, 'I am comparing the options.'))
+        self.assertFalse(self.history.report_view.tracked)
+        self.history.record(message(210, 'Show progress in the viewer while you plan.', 'user'))
+        self.history.record(message(220, report(1, title='Planning', percent=40)))
         self.assertTrue(self.history.plan_mode)
+        self.assertTrue(self.history.report_view.tracked)
+        self.assertEqual(self.history.report_view.tasks['T1'].percent, 40)
         self.assertEqual(self.history.tasks['T1'].title, 'Test')
         self.assertEqual(self.history.due(2000), [])
+        self.history.record(message(230, report(2, title='Planning', percent=70)))
+        self.history.record(event(240, {'type': 'task_complete', 'turn_id': 'planning'}))
+        self.assertEqual(self.history.report_view.tasks['T1'].percent, 70)
+        self.assertIsNone(self.history.result())
+        self.history.record(event(250, {'type': 'task_started', 'turn_id': 'other-plan',
+                                        'collaboration_mode_kind': 'plan'}))
+        self.history.record(message(260, 'Another planning question.'))
+        self.assertFalse(self.history.report_view.tracked)
         self.history.record(event(2100, {'type': 'task_started', 'turn_id': 'execution',
                                          'collaboration_mode_kind': 'default'}))
         self.history.record(message(2110, report(1, title='Execution')))
         self.assertFalse(self.history.plan_mode)
+        self.assertIs(self.history.report_view, self.history)
         self.assertEqual(self.history.tasks['T1'].title, 'Execution')
 
     def test_goal_continuation_preserves_milestone_clock(self):

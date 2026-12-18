@@ -106,8 +106,10 @@ load the change. See the [Codex instructions guide](https://learn.chatgpt.com/do
 ````markdown
 ## Task progress window
 
-In Plan Mode, use ordinary chat progress updates. Skip the structured
-Task progress checklist and automatic dashboard check-ins.
+In Plan Mode, use ordinary chat updates by default. If the user asks for
+viewer updates, in the initial request or later, use the standard Task
+progress checklist through the rest of that planning task or until they ask
+you to stop. Keep automatic dashboard check-ins disabled in Plan Mode.
 
 At the start of each execution job, decide whether to use progress tracking.
 Skip it for a straightforward quick request such as committing an already
@@ -277,7 +279,8 @@ showing, it tells you whether other steps are continuing.
 - **The demo opens but there are no live windows.** Run
   `codex app-server daemon version` and `--doctor` in the viewer's environment.
   Run an actual multi-step task in a fresh execution-mode Codex session.
-  A quick task and Plan Mode should have no window. Run `--doctor` from the
+  Quick tasks generally have no window. In Plan Mode, ask for progress updates
+  in the viewer to open a window. Run `--doctor` from the
   project directory to distinguish a missing or rejected checklist from a
   session discovery problem. On Linux it also reports the viewer lock and
   log path. One live viewer owns each profile, whether started manually or

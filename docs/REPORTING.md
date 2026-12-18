@@ -1,7 +1,9 @@
 ## Task progress window
 
-In Plan Mode, use ordinary chat progress updates. Skip the structured
-Task progress checklist and automatic dashboard check-ins.
+In Plan Mode, use ordinary chat updates by default. If the user asks for
+viewer updates, in the initial request or later, use the standard Task
+progress checklist through the rest of that planning task or until they ask
+you to stop. Keep automatic dashboard check-ins disabled in Plan Mode.
 
 At the start of each execution job, decide whether to use progress tracking.
 Skip it for a straightforward quick request such as committing an already

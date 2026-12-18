@@ -195,6 +195,7 @@ class History:
         self.turn_end = None
         self.final_message = ''
         self.plan_mode = False
+        self.planning = None
         self.goal_continuation = False
         self.goal_status = None
         self.goal_identity = None
@@ -209,7 +210,40 @@ class History:
         self.policy_ack = None
         self.originator = None
         self.model_label = None
+        self.selected_model_label = None
+        self.model_selection_updated = False
+        self.selected_fast = None
+        self.turn_fast = None
+        self.speed_selection_updated = False
         self.clock = ExecutionClock()
+
+    @property
+    def display_model_label(self):
+        model = (self.selected_model_label if self.model_selection_updated
+                 else self.model_label or self.selected_model_label)
+        if model is None:
+            return None
+        fast = self.turn_fast
+        if self.speed_selection_updated or self.model_selection_updated or fast is None:
+            if self.selected_fast is not None:
+                fast = self.selected_fast
+        if fast:
+            model += ' · Fast'
+        model_pending = self.model_selection_updated and self.model_label
+        if self.turn_id and (model_pending or self.speed_selection_updated):
+            model += ' (next turn)'
+        return model
+
+    @property
+    def report_view(self):
+        return self.planning if self.plan_mode and self.planning is not None else self
+
+    def start_planning(self, timestamp):
+        self.plan_mode = True
+        self.clock.finish(timestamp)
+        self.planning = History(self.interval)
+        self.planning.job_started = timestamp
+        self.planning.clock.start(timestamp)
 
     def record(self, event):
         try:
@@ -222,9 +256,17 @@ class History:
                 context_turn = payload.get('turn_id')
                 if self.turn_id and (context_turn is None or context_turn == self.turn_id):
                     self.model_label = format_model_label(payload.get('model'), payload.get('effort'))
+                    if self.model_label == self.selected_model_label:
+                        self.model_selection_updated = False
+                    if 'service_tier' in payload:
+                        tier = payload['service_tier']
+                        if isinstance(tier, str) or tier is None:
+                            self.turn_fast = tier in ('fast', 'priority')
+                            if self.turn_fast == self.selected_fast:
+                                self.speed_selection_updated = False
             elif event['type'] == 'event_msg':
                 self.record_turn(kind, payload, timestamp)
-            elif event['type'] == 'response_item' and not self.plan_mode:
+            elif event['type'] == 'response_item' and (not self.plan_mode or kind == 'message'):
                 self.record_response(kind, payload, timestamp)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             return
@@ -241,14 +283,32 @@ class History:
                                 if isinstance(item, dict) and isinstance(item.get('text'), str))
             if payload.get('role') == 'assistant' and payload.get('phase') in {'commentary', 'final_answer'}:
                 self.record_report(timestamp, message)
-                if payload.get('phase') == 'final_answer' and self.turn_id:
+                if payload.get('phase') == 'final_answer' and self.turn_id and not self.plan_mode:
                     self.final_message = message
-            elif payload.get('role') == 'user' and self.turn_id:
+            elif payload.get('role') == 'user' and self.turn_id and not self.plan_mode:
                 marker = CHECK_REQUEST.match(message)
                 if marker and marker[1] not in self.replies:
                     self.mark_requested(marker[2].split(', '), marker[1])
 
     def record_turn(self, kind, payload, timestamp):
+        if kind == 'thread_settings_applied':
+            settings = payload.get('thread_settings')
+            if not isinstance(settings, dict):
+                return
+            if 'service_tier' in settings:
+                tier = settings['service_tier']
+                if isinstance(tier, str) or tier is None:
+                    self.selected_fast = tier in ('fast', 'priority')
+                    if self.turn_id and self.turn_fast is None:
+                        self.turn_fast = self.selected_fast
+                    self.speed_selection_updated = self.selected_fast != self.turn_fast
+            effort = settings.get('reasoning_effort')
+            if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+                return
+            if label := format_model_label(settings.get('model'), effort):
+                self.selected_model_label = label
+                self.model_selection_updated = label != self.model_label
+            return
         if kind in {'thread_goal_updated', 'thread_goal_cleared'}:
             goal = payload.get('goal') or {}
             identity = (goal.get('createdAt'), goal.get('objective')) if goal else None
@@ -282,8 +342,13 @@ class History:
             self.turn_id = turn_id
             self.report_rejection = None
             self.model_label = None
+            self.model_selection_updated = False
+            self.turn_fast = self.selected_fast
+            self.speed_selection_updated = False
             self.turn_started = timestamp
             self.plan_mode = payload.get('collaboration_mode_kind') == 'plan'
+            if not self.plan_mode:
+                self.planning = None
             attribution = payload.get('turn_attribution') or {}
             self.goal_continuation = attribution.get('turn_trigger') == 'goal'
             if not self.plan_mode:
@@ -307,7 +372,7 @@ class History:
                 self.final_message = ''
                 self.clock.start(timestamp)
             else:
-                self.clock.finish(timestamp)
+                self.start_planning(timestamp)
             self.pending.clear()
             if not self.goal_continuation:
                 self.last_activity.clear()
@@ -316,7 +381,9 @@ class History:
                                          if count < 2}
         elif kind in {'task_complete', 'turn_aborted', 'task_failed'} and turn_id == self.turn_id:
             self.clock.finish(timestamp)
-            if not self.plan_mode:
+            if self.plan_mode and self.planning is not None:
+                self.planning.clock.finish(timestamp)
+            elif not self.plan_mode:
                 self.turn_end = (timestamp, kind)
                 final = payload.get('last_agent_message')
                 if isinstance(final, str) and not self.final_message:
@@ -387,6 +454,10 @@ class History:
         return 'Work remains unfinished'
 
     def record_report(self, timestamp, message):
+        if self.plan_mode:
+            if self.planning is not None and timestamp >= self.planning.job_started:
+                self.planning.record_report(timestamp, message)
+            return
         parsed, rejection = report_details(message)
         if parsed is None:
             if rejection:

@@ -17,7 +17,7 @@ stay visible until you close the window or start new work in that session.
 
 - **See what changed while you worked.** Each task pairs its latest update with its progress estimate from fifteen minutes ago. You can see a fix move from 35% to verified, or read what the agent is investigating when the estimate holds steady. After three minutes, the latest progress column shows how old the update is.
 
-- **See what Codex is running and how much usage is left.** The status row above the tasks shows execution time, model, reasoning effort, and remaining weekly usage. The budget refreshes every five minutes.
+- **See what Codex is running and how much usage is left.** The status row above the tasks shows execution time, model, reasoning effort, and remaining weekly usage. The model label also shows Fast when selected. The budget refreshes every five minutes.
 
 - **Know when to return to the terminal.** If the agent hits a blocker or needs a decision, the viewer brings the affected task to the foreground of the progress window. You can see what needs your attention before switching back to answer.
 
