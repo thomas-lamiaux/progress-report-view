@@ -45,6 +45,8 @@ class UnixAppServer(RPCClient):
         self.Gio, self.GLib, self.Soup = Gio, GLib, Soup
         self.context = GLib.MainContext.new()
         self.connection = None
+        self.connecting = False
+        self.handlers = []
         self.session = None
         self.cancellable = None
 
@@ -58,6 +60,7 @@ class UnixAppServer(RPCClient):
             self.session.websocket_connect_async(
                 self.Soup.Message.new('GET', 'http://localhost/'), None, None,
                 self.GLib.PRIORITY_DEFAULT, self.cancellable, self.connected)
+            self.connecting = True
             self.wait_for(lambda: self.connection is not None)
             self.initialize()
             return self
@@ -66,19 +69,36 @@ class UnixAppServer(RPCClient):
             raise
 
     def __exit__(self, *_):
-        if self.connection is not None and self.connection.get_state() == self.Soup.WebsocketState.OPEN:
-            self.connection.close(1000, None)
-        if self.cancellable is not None:
-            self.cancellable.cancel()
-        if self.session is not None:
-            self.session.abort()
-        self.context.pop_thread_default()
+        try:
+            if self.connecting:
+                self.cancellable.cancel()
+                # Dispatch the cancelled handshake before leaving its private context.
+                while self.connecting:
+                    self.context.iteration(True)
+            if self.connection is not None:
+                for handler in self.handlers:
+                    self.connection.disconnect(handler)
+                if self.connection.get_state() == self.Soup.WebsocketState.OPEN:
+                    self.connection.close(1000, None)
+        finally:
+            try:
+                if self.cancellable is not None:
+                    self.cancellable.cancel()
+                if self.session is not None:
+                    self.session.abort()
+            finally:
+                self.context.pop_thread_default()
+                self.handlers.clear()
+                self.connection = None
+                self.cancellable = None
+                self.session = None
 
     def connected(self, session, result):
+        self.connecting = False
         try:
             self.connection = session.websocket_connect_finish(result)
-            self.connection.connect('message', self.received)
-            self.connection.connect('closed', self.closed)
+            self.handlers.append(self.connection.connect('message', self.received))
+            self.handlers.append(self.connection.connect('closed', self.closed))
         except self.GLib.Error as error:
             self.error = str(error)
 

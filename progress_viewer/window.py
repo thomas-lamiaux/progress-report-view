@@ -412,6 +412,7 @@ class ProgressWindow(Gtk.Application):
         self.report_rejections = {}
         self.claude_session_logs = {}
         self.dismissed = {}
+        self.goal_states = {}
         self.retry_after = {}
         self.errors = {}
         self.policy_changes = {}
@@ -623,6 +624,8 @@ class ProgressWindow(Gtk.Application):
                 logging.warning('Waiting for local Codex daemon: %s', error)
             self.discovery_error = error
             return False
+        if self.discovery_error is not None:
+            logging.info('Local Codex daemon connection recovered')
         self.discovery_error = None
         sessions = {}
         for thread in threads:
@@ -721,7 +724,16 @@ class ProgressWindow(Gtk.Application):
                                or (history.originator is None and session.source == 'cli'))
             if history.job_is_goal and session.goal_status not in {None, 'active'}:
                 history.goal_status = session.goal_status
-            active_goal = session.loaded and (session.goal_status or history.goal_status) == 'active'
+            goal_status = session.goal_status or history.goal_status
+            if session.loaded and history.job_is_goal and not history.plan_mode:
+                identity = session.goal.identity if session.goal else history.goal_identity
+                previous = self.goal_states.get(session_id)
+                self.goal_states[session_id] = (identity, goal_status)
+                if (identity is not None and goal_status == 'active'
+                        and previous == (identity, 'paused')
+                        and self.dismissed.get(session_id) == history.job_started):
+                    self.dismissed.pop(session_id)
+            active_goal = session.loaded and goal_status == 'active'
             result = history.result(session.goal_status)
             attention_needed = session.loaded and bool(history.attention_tasks())
             window = self.session_windows.get(session_id)
@@ -743,6 +755,7 @@ class ProgressWindow(Gtk.Application):
                     self.sessions.pop(session_id)
                     self.rollouts.pop(session_id)
                     self.dismissed.pop(session_id, None)
+                    self.goal_states.pop(session_id, None)
                     self.checkout_runs.pop(session_id, None)
                     self.policy_changes.pop(session_id, None)
                     self.log_errors.pop(session_id, None)
